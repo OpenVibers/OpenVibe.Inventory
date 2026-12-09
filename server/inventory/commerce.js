@@ -78,7 +78,8 @@ function createCommerce(ctx, { fetchImpl = globalThis.fetch } = {}) {
                 if (prior.currency !== input.currency) fail(409, 'inventory.purchase_pending', 'Resume the existing purchase in its original currency');
                 return prior;
             }
-            const owned = await db.maybe("SELECT id FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned'", [id, subject]);
+            // An item held on a lease (a membership's look, migration 0010) may still be bought: buying keeps it for good.
+            const owned = await db.maybe("SELECT id FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned' AND expires_at IS NULL", [id, subject]);
             if (owned) fail(409, 'inventory.already_owned', 'You already own this item');
             const listing = await db.maybe("SELECT * FROM inventory_store_listings WHERE definition_id = $1 AND status = 'published'", [id]);
             if (!listing || d.status !== 'published') fail(404, 'inventory.listing_not_found', 'This item is not for sale');
@@ -113,7 +114,9 @@ function createCommerce(ctx, { fetchImpl = globalThis.fetch } = {}) {
             if (row.instance_id) return present(row);
             // A reserved, paid item is delivered even if the listing changed while payment was in flight.
             await db.maybe('SELECT id FROM inventory_definitions WHERE id = $1 FOR UPDATE', [p.definition_id]);
-            let inst = await db.maybe("SELECT id FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned'", [p.definition_id, p.subject]);
+            let inst = await db.maybe("SELECT id, expires_at FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned' AND (expires_at IS NULL OR expires_at > $3)", [p.definition_id, p.subject, s.iso()]);
+            // A leased item that is bought becomes forever.
+            if (inst && inst.expires_at) await db.exec('UPDATE inventory_instances SET expires_at = NULL, updated_at = $2 WHERE id = $1', [inst.id, s.iso()]);
             if (!inst) {
                 inst = { id: s.newId('inv') };
                 await db.exec(`INSERT INTO inventory_instances (id, definition_id, owner_subject, origin, state, attributes, serial, acquired_at, updated_at)

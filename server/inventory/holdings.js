@@ -27,7 +27,7 @@ function createHoldings(db) {
     function conditions(subject, own, f, upper) {
         const p = [subject];
         const bind = (v) => { p.push(v); return `$${p.length}`; };
-        const where = [`i.owner_subject = $1`, `i.state = 'owned'`];
+        const where = [`i.owner_subject = $1`, `i.state = 'owned'`, `(i.expires_at IS NULL OR i.expires_at > ${bind(new Date().toISOString())})`];
         if (!own) where.push("d.status IN ('published', 'retired')");
         if (upper) where.push(`(i.acquired_at, i.id) <= (${bind(upper.at)}, ${bind(upper.id)})`);
         if (f.issuer) where.push(`d.issuer = ${bind(f.issuer)}`);

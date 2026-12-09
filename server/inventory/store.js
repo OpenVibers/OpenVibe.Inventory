@@ -57,6 +57,8 @@ function definitionRow(r, aliases = []) {
 
 function instanceRow(r) {
     const out = { id: r.id, definition_id: r.definition_id, owner: r.owner_subject, origin: r.origin, state: r.state, acquired_at: r.acquired_at };
+    // A leased item (migration 0010) says when it ends; a forever item says nothing.
+    if (r.expires_at) out.expires_at = r.expires_at;
     if (r.attributes && Object.keys(r.attributes).length) out.attributes = r.attributes;
     if (r.serial != null) out.serial = Number(r.serial);
     return out;
@@ -278,6 +280,14 @@ function createInventory({ s, outbox, log = console }) {
         const origin = b.origin || 'granted';
         if (!['granted', 'earned'].concat(allowMigrated ? ['migrated'] : []).includes(origin)) fail(422, 'inventory.bad_origin', 'origin is granted or earned (nothing is bought or traded, ADR-054 §5)');
         if (b.reason !== undefined && (typeof b.reason !== 'string' || b.reason.length > 200)) fail(422, 'inventory.bad_reason', 'reason is at most 200 characters');
+        // A lease (12-09, memberships): the item ends at expires_at, an ISO-8601 instant from now to 400 days ahead.
+        let expiresAt = null;
+        if (b.expires_at !== undefined && b.expires_at !== null) {
+            const at = Date.parse(String(b.expires_at));
+            const nowMs = Date.parse(s.iso());
+            if (!Number.isFinite(at) || at <= nowMs || at > nowMs + 400 * 86_400_000) fail(422, 'inventory.bad_lease', 'expires_at is an ISO-8601 instant from now to 400 days ahead');
+            expiresAt = new Date(at).toISOString();
+        }
         return await s.tx(async () => {
             const prior = await db.maybe('SELECT instance_id FROM inventory_grants WHERE issuer = $1 AND idempotency_key = $2', [requester, key]);
             if (prior) return { instance: instanceRow(await db.maybe('SELECT * FROM inventory_instances WHERE id = $1', [prior.instance_id])), created: false };
@@ -297,7 +307,12 @@ function createInventory({ s, outbox, log = console }) {
             if (!kind.stackable) {
                 const buying = await db.maybe('SELECT id FROM inventory_store_purchases WHERE subject = $1 AND definition_id = $2 AND instance_id IS NULL', [b.subject, def.id]);
                 if (buying) fail(409, 'inventory.purchase_pending', 'This person has a pending store purchase; finish it before granting');
-                const have = await db.maybe("SELECT * FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned' LIMIT 1", [def.id, b.subject]);
+                const have = await db.maybe("SELECT * FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned' AND (expires_at IS NULL OR expires_at > $3) LIMIT 1", [def.id, b.subject, s.iso()]);
+                if (have && have.expires_at && (!expiresAt || expiresAt > have.expires_at)) {
+                    // Held on a lease already: a forever grant makes it forever, a later lease extends it.
+                    await db.exec('UPDATE inventory_instances SET expires_at = $2, updated_at = $3 WHERE id = $1', [have.id, expiresAt, s.iso()]);
+                    have.expires_at = expiresAt;
+                }
                 if (have) {
                     await db.exec('INSERT INTO inventory_grants (issuer, idempotency_key, instance_id, created_at) VALUES ($1, $2, $3, $4)', [requester, key, have.id, s.iso()]);
                     return { instance: instanceRow(have), created: false };
@@ -308,14 +323,34 @@ function createInventory({ s, outbox, log = console }) {
             const id = s.newId('inv');
             const now = s.iso();
             await db.exec('UPDATE inventory_definitions SET supply_issued = supply_issued + 1 WHERE id = $1', [def.id]);
-            await db.exec(`INSERT INTO inventory_instances (id, definition_id, owner_subject, origin, state, attributes, serial, acquired_at, updated_at)
-                VALUES ($1, $2, $3, $4, 'owned', $5, $6, $7, $7)`, [id, def.id, b.subject, origin, JSON.stringify(b.attributes || {}), serial, allowMigrated && b.acquired_at ? b.acquired_at : now]);
+            await db.exec(`INSERT INTO inventory_instances (id, definition_id, owner_subject, origin, state, attributes, serial, acquired_at, updated_at, expires_at)
+                VALUES ($1, $2, $3, $4, 'owned', $5, $6, $7, $7, $8)`, [id, def.id, b.subject, origin, JSON.stringify(b.attributes || {}), serial, allowMigrated && b.acquired_at ? b.acquired_at : now, expiresAt]);
             await db.exec('INSERT INTO inventory_grants (issuer, idempotency_key, instance_id, created_at) VALUES ($1, $2, $3, $4)', [requester, key, id, now]);
             await ledger(origin, { owner: b.subject, instance: id, definition: def.id, actor: requester, reason: b.reason || null });
             await emit('inventory.item.granted', { subject: { type: 'user', id: b.subject }, visibility: 'subject', actor: requester,
                 payload: { instance_id: id, definition_id: def.id, kind: def.kind, owner: b.subject, origin, issuer: def.issuer } });   // a grantor is the event's actor
             return { instance: instanceRow(await db.maybe('SELECT * FROM inventory_instances WHERE id = $1', [id])), created: true };
         });
+    }
+
+    /**
+     * Leases that ended (migration 0010): revoked, unequipped, written in the ledger and announced, at most `limit` a
+     * pass. The reads already leave them out from their end; this tidies their state. → { expired }.
+     */
+    async function expireLeases({ limit = 500 } = {}) {
+        const now = s.iso();
+        const due = await db.many("SELECT id, owner_subject, definition_id FROM inventory_instances WHERE state = 'owned' AND expires_at IS NOT NULL AND expires_at <= $1 ORDER BY expires_at LIMIT $2", [now, limit]);
+        for (const inst of due) {
+            await s.tx(async () => {
+                const done = await db.maybe("UPDATE inventory_instances SET state = 'revoked', updated_at = $2 WHERE id = $1 AND state = 'owned' RETURNING id", [inst.id, now]);
+                if (!done) return;
+                await db.exec('DELETE FROM inventory_equipped WHERE instance_id = $1', [inst.id]);
+                await ledger('revoked', { owner: inst.owner_subject, instance: inst.id, definition: inst.definition_id, actor: 'service:inventory', reason: 'the lease ended' });
+                await emit('inventory.item.revoked', { subject: { type: 'user', id: inst.owner_subject }, visibility: 'subject', actor: 'service:inventory',
+                    payload: { instance_id: inst.id, definition_id: inst.definition_id, owner: inst.owner_subject, reason: 'the lease ended' } });
+            });
+        }
+        return { expired: due.length };
     }
 
     /** An issuer uses up (consume) or takes back (revoke) an instance of an item it issued. */
@@ -345,10 +380,10 @@ function createInventory({ s, outbox, log = console }) {
         const after = decodeCursor(cursor);
         const n = Math.max(1, Math.min(200, Number(limit) || 100));
         const rows = await db.many(`SELECT i.* FROM inventory_instances i JOIN inventory_definitions d ON d.id = i.definition_id
-            WHERE i.owner_subject = $1 AND ($2::boolean OR (i.state = 'owned' AND d.status IN ('published', 'retired')))
+            WHERE i.owner_subject = $1 AND ($2::boolean OR (i.state = 'owned' AND d.status IN ('published', 'retired') AND (i.expires_at IS NULL OR i.expires_at > $7)))
               AND ($3::text IS NULL OR d.kind = $3)
               AND ($4::text IS NULL OR (i.acquired_at, i.id) < ($4, $5))
-            ORDER BY i.acquired_at DESC, i.id DESC LIMIT $6`, [subject, own, kind, after ? after.at : null, after ? after.id : null, n + 1]);
+            ORDER BY i.acquired_at DESC, i.id DESC LIMIT $6`, [subject, own, kind, after ? after.at : null, after ? after.id : null, n + 1, s.iso()]);
         const page = rows.slice(0, n);
         const defIds = [...new Set(page.map((r) => r.definition_id))];
         const defs = defIds.length ? await db.many('SELECT * FROM inventory_definitions WHERE id = ANY($1::text[])', [defIds]) : [];
@@ -367,7 +402,7 @@ function createInventory({ s, outbox, log = console }) {
         if (!list.length) return [];
         const rows = await db.many(`SELECT e.owner_subject, e.kind, e.slot, e.instance_id, e.updated_at, i.definition_id, d.art->>'token' AS token, d.art->>'media_id' AS media_id
             FROM inventory_equipped e JOIN inventory_instances i ON i.id = e.instance_id JOIN inventory_definitions d ON d.id = i.definition_id
-            WHERE e.owner_subject = ANY($1::text[]) AND i.state = 'owned' ORDER BY e.owner_subject, e.kind, e.slot`, [list]);
+            WHERE e.owner_subject = ANY($1::text[]) AND i.state = 'owned' AND (i.expires_at IS NULL OR i.expires_at > $2) ORDER BY e.owner_subject, e.kind, e.slot`, [list, s.iso()]);
         const by = new Map(list.map((x) => [x, { subject: x, slots: {}, updated_at: null }]));
         for (const r of rows) {
             const e = by.get(r.owner_subject);
@@ -395,7 +430,7 @@ function createInventory({ s, outbox, log = console }) {
                 return;
             }
             const inst = await db.maybe(`SELECT i.*, d.kind FROM inventory_instances i JOIN inventory_definitions d ON d.id = i.definition_id
-                WHERE i.id = $1 AND i.owner_subject = $2 AND i.state = 'owned'`, [String(b.instance_id || ''), subject]);
+                WHERE i.id = $1 AND i.owner_subject = $2 AND i.state = 'owned' AND (i.expires_at IS NULL OR i.expires_at > $3)`, [String(b.instance_id || ''), subject, s.iso()]);
             if (!inst) fail(409, 'inventory.not_owned', 'you do not own that item (or it was used up)');
             if (inst.kind !== kind.id) fail(422, 'inventory.wrong_kind', `that item is a ${inst.kind}, not a ${kind.id}`);
             const now = s.iso();
@@ -471,7 +506,7 @@ function createInventory({ s, outbox, log = console }) {
 
     return {
         listKinds, getKind, upsertKind, listDefinitions, getDefinition, byAlias, createDefinition, updateDefinition,
-        grant, consume, inventory, holdings, equipped, equip, ledger, review, workshopItems, takedown, checkWorkshopQuota,
+        grant, consume, inventory, holdings, equipped, equip, ledger, review, workshopItems, takedown, checkWorkshopQuota, expireLeases,
     };
 }
 
