@@ -51,8 +51,12 @@ async function start() {
     // Sent events older than a week go (openvibe-sdk outbox prune), every six hours.
     const prune = setInterval(() => { Promise.resolve(ctx.outbox.outbox.prune()).catch(() => {}); }, 6 * 3600 * 1000);
     prune.unref();
+    // Leases that ended are revoked and unequipped (migration 0010), every ten minutes; the reads already leave them out.
+    const leases = ctx.inv && typeof ctx.inv.expireLeases === 'function'
+        ? setInterval(() => { Promise.resolve(ctx.inv.expireLeases()).catch(() => {}); }, 10 * 60 * 1000) : null;
+    if (leases) leases.unref();
 
-    createLifecycle({ server, ctx, timers: [prune], extra: [() => { if (subscriptions) subscriptions.stop(); }] });
+    createLifecycle({ server, ctx, timers: [prune, ...(leases ? [leases] : [])], extra: [() => { if (subscriptions) subscriptions.stop(); }] });
     return { server, ctx };
 }
 
