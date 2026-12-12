@@ -48,7 +48,7 @@ function parseForm(req, { maxBytes }) {
     });
 }
 
-const img = (d, size = 64) => html`<img class="ws-img" src="https://openvibe.media/o/${d.art.media_id}" alt="" width="${size}" height="${size}" loading="lazy">`;
+const img = (d, size = 64) => html`<img class="ws-img" src="https://openvibe.media/o/${d.art.media_id}?w=${size > 64 ? 160 : 96}" alt="" width="${size}" height="${size}" loading="lazy">`;
 
 function createWorkshopRoutes(ctx) {
     const { config, inv, workshopMedia, people } = ctx;
