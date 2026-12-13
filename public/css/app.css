@@ -163,6 +163,9 @@ button.sc-btn.sc-primary { border: 0; }
 .inv-tile-info { position: absolute; top: 6px; right: 6px; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; font: 700 12px/1 Georgia, serif; font-style: italic;
     color: var(--text-secondary, #96a7c2); text-decoration: none; background: color-mix(in srgb, var(--bg-primary, #0a0f1c) 60%, transparent); border: 1px solid var(--border, #1f2d47); }
 .inv-tile-info:hover { color: var(--text-primary, #e6edf7); border-color: var(--accent, #3b82f6); }
+/* Its own 44 px place to tap (12-13, Codex's note #714: about 20 px inside the Wear button): about an item, never a
+   change of what you wear by a near miss. */
+.inv-tile-info::after { content: ''; position: absolute; inset: -11px; border-radius: 50%; }
 .inv-more { margin: 4px 0 0; }
 .inv-more > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); font-weight: 650; font-size: .9rem; list-style: none; }
 .inv-more > summary::-webkit-details-marker { display: none; }

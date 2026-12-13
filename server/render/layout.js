@@ -32,6 +32,23 @@ const NAV = [
 ];
 
 const hashes = new Map();
+/**
+ * The app bar's one lit tab (12-13, Codex's note #712): the shared bar lights the first tab whose address starts the
+ * page's, so on openvibe.my "Yours" (/inventory) stayed lit on /inventory/workshop and /inventory/items. Here the most
+ * specific match wins and the bar is told outright (active), the hub's own tab only on its exact address.
+ */
+function lightOne(items, pathNow, absolute) {
+    const now = (String(pathNow || '/').split('?')[0].replace(/\/+$/, '')) || '/';
+    const pathOf = (href) => { try { return (new URL(href, absolute('/')).pathname.replace(/\/+$/, '')) || '/'; } catch { return href; } };
+    let best = -1, bestLen = -1;
+    items.forEach((l, i) => {
+        const p = pathOf(l.href);
+        const hit = now === p || (p !== '/' && now.startsWith(`${p}/`));
+        if (hit && p.length > bestLen) { best = i; bestLen = p.length; }
+    });
+    return items.map((l, i) => ({ ...l, active: i === best }));
+}
+
 function assetVersion(rel) {
     if (hashes.has(rel)) return hashes.get(rel);
     let v = 'dev';
@@ -64,9 +81,9 @@ function renderPage(o) {
         links: NAV.map((l) => ({ label: l.label, href: url(l.href), ...(l.icon ? { icon: l.icon } : {}), ...(l.more ? { more: true } : {}), active: pathNow === url(l.href) || pathNow.startsWith(`${url(l.href)}/`) })),
         // On openvibe.my, Inventory is a section of the account hub: the first tab goes to the hub, and "Yours" is this
         // section's home (/inventory), so two tabs never light up for the same page.
-        appBar: urls(o.config).prefix
+        appBar: lightOne(urls(o.config).prefix
             ? [{ label: 'My', href: new URL('/', absolute('/')).href, icon: 'fa-house' }, { label: 'Yours', href: url('/me'), icon: 'fa-shirt' }, { label: 'Items', href: url('/items'), icon: 'fa-tag' }, { label: 'Workshop', href: url('/workshop'), icon: 'fa-screwdriver-wrench' }]
-            : [{ label: 'Home', href: url('/'), icon: 'fa-house' }, { label: 'Items', href: url('/items'), icon: 'fa-tag' }, { label: 'Yours', href: url('/me'), icon: 'fa-shirt' }, { label: 'Workshop', href: url('/workshop'), icon: 'fa-screwdriver-wrench' }],   // phones: the bottom tab bar (Shared 4.20)
+            : [{ label: 'Home', href: url('/'), icon: 'fa-house' }, { label: 'Items', href: url('/items'), icon: 'fa-tag' }, { label: 'Yours', href: url('/me'), icon: 'fa-shirt' }, { label: 'Workshop', href: url('/workshop'), icon: 'fa-screwdriver-wrench' }], pathNow, absolute),   // phones: the bottom tab bar (Shared 4.20)
         history: { type: 'page', title: o.title || SITE_NAME },
         // Scoped cookies are renamed at the Express boundary; Shared cannot see inventory_ov_sso_hint itself.
         silentLogin: o.ssoHint === 'guest' ? null : absolute('/auth/login') + '?silent=1&next={url}',
@@ -151,4 +168,4 @@ function send(res, status, o) {
     res.status(status).type('html').send(renderPage(o));
 }
 
-module.exports = { renderPage, send, asset, assetVersion, setRelease, SITE_NAME, NETWORK_URL, NAV, raw, html };
+module.exports = { renderPage, send, asset, assetVersion, setRelease, SITE_NAME, NETWORK_URL, NAV, raw, html, lightOne };
