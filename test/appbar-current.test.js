@@ -28,5 +28,5 @@ assert.deepStrictEqual(lit('/elsewhere'), [], 'nothing lit off the bar');
 assert.ok(lightOne(bar, '/inventory', absolute).every((l) => typeof l.active === 'boolean'), 'every tab says, so the bar never guesses');
 
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'app.css'), 'utf8');
-assert.ok(/\.inv-tile-info::after \{ content: ''; position: absolute; inset: -11px; border-radius: 50%; \}/.test(css), 'About has a 44 px place to tap');
+assert.ok(/\.inv-tile-info::after \{ content: ''; position: absolute; inset: -12px; border-radius: 50%; \}/.test(css), 'About has a 44 px place to tap (12 px outside the inside of its 1 px border)');
 console.log('appbar-current: one tab lit, the most specific; About is a 44 px target');

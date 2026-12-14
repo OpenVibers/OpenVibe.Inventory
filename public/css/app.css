@@ -165,7 +165,9 @@ button.sc-btn.sc-primary { border: 0; }
 .inv-tile-info:hover { color: var(--text-primary, #e6edf7); border-color: var(--accent, #3b82f6); }
 /* Its own 44 px place to tap (12-13, Codex's note #714: about 20 px inside the Wear button): about an item, never a
    change of what you wear by a near miss. */
-.inv-tile-info::after { content: ''; position: absolute; inset: -11px; border-radius: 50%; }
+/* 12-13 (Codex's UI note #833, a recheck of #714 at 390 px): inset is measured from inside the 1 px border, so -11 px made
+   a 42 px circle round a 22 px button. -12 px makes it 44. */
+.inv-tile-info::after { content: ''; position: absolute; inset: -12px; border-radius: 50%; }
 .inv-more { margin: 4px 0 0; }
 .inv-more > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); font-weight: 650; font-size: .9rem; list-style: none; }
 .inv-more > summary::-webkit-details-marker { display: none; }
