@@ -204,7 +204,10 @@ ${shown.map((k) => html`<section class="inv-kind" aria-labelledby="k-${k.id.repl
 </div>
 <ul class="stats">
   <li><b>${d.supply.issued}</b> owned across OpenVibe</li>
-  <li><b>${d.supply.cap == null ? 'Unlimited' : `${d.supply.cap - d.supply.issued} of ${d.supply.cap}`}</b> ${d.supply.cap == null ? 'supply' : 'left'}</li>
+  <li>${d.supply.cap == null && /\bone of a kind\b/i.test(d.description || '')
+      // One of a kind, granted by hand: never "Unlimited supply" beside it (12-16, UI note #1252: 2fat Boombox).
+      ? html`<b>Granted</b> by hand, never sold`
+      : html`<b>${d.supply.cap == null ? 'Unlimited' : `${d.supply.cap - d.supply.issued} of ${d.supply.cap}`}</b> ${d.supply.cap == null ? 'supply' : 'left'}`}</li>
   <li><b>${k.slots.length ? 'Wearable' : 'Collectible'}</b> ${k.slots.length ? `in the ${k.slots.join(', ')} slot` : 'shown on your profile'}</li>
 </ul>
 ${(d.grantors || []).includes('service:quest') && d.status === 'published' ? html`<h2>How to get it</h2>
