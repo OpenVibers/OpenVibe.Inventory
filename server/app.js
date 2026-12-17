@@ -262,7 +262,7 @@ async function createApp(opts = {}) {
         render: require('./agent-pages').createAgentPages(ctx, { ...pageRoutes.publicViews, workshop: workshopRoutes.publicViews.workshop }).renderPublicPage,
     });
     app.use((req, res, next) => {
-        const twinPath = /^\/(?:index|items(?:\/[^/]+)?|updates|workshop)$/.test(req.path);
+        const twinPath = req.path === '/' || /^\/(?:index|items(?:\/[^/]+)?|updates|workshop)$/.test(req.path);
         if (twinPath && ['GET', 'HEAD'].includes(req.method)) res.vary('Accept');
         const twin = req.path.endsWith('.md') || req.query.format === 'markdown' || String(req.headers.accept || '').includes('text/markdown');
         if (req.path !== '/.well-known/agent.json' && !twin) return next();
