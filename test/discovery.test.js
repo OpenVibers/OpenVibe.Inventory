@@ -17,6 +17,18 @@ const PRIVATE = ['/auth/', '/api/'];
 (async () => {
     const t = await boot();
     try {
+        await check('agent discovery links the authoritative Inventory guide and the local spec', async () => {
+            const r = await t.get('/.well-known/agent.json');
+            assert.strictEqual(r.status, 200);
+            const manifest = JSON.parse(r.text);
+            assert.strictEqual(manifest.id, 'inventory');
+            assert.strictEqual(manifest.docs, 'https://openvibe.services/docs/api/inventory');
+            assert.strictEqual(manifest.openapi, 'https://inventory.openvibe.network/openapi.json');
+            assert.ok(!('mcp' in manifest));
+            const spec = await t.get('/openapi.json');
+            assert.strictEqual(spec.status, 200);
+            assert.match(JSON.parse(spec.text).openapi, /^3\.1/);
+        });
         await check('robots.txt: 200 text/plain, sign-in and the API disallowed, the public pages crawlable, sitemap named', async () => {
             const r = await t.get('/robots.txt');
             assert.strictEqual(r.status, 200);
