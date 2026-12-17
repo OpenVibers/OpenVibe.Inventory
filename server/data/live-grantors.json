@@ -62,6 +62,36 @@
     "px_stars": {
       "service": "service:games",
       "how": "Arena Winner in Salvage Rush"
+    },
+    "px_sparkle": {
+      "service": "service:quest",
+      "quest": "say-hello-in-chat",
+      "how": "Say hello in chat"
+    },
+    "px_hearts": {
+      "service": "service:quest",
+      "quest": "follow-someone",
+      "how": "Follow someone"
+    },
+    "hat_basic_cap": {
+      "service": "service:quest",
+      "quest": "go-live",
+      "how": "Go live once"
+    },
+    "fx_fire": {
+      "service": "service:quest",
+      "quest": "stream-three-times",
+      "how": "Stream three times"
+    },
+    "fx_ice": {
+      "service": "service:quest",
+      "quest": "start-a-thread",
+      "how": "Start a forum thread"
+    },
+    "fx_rainbow": {
+      "service": "service:quest",
+      "quest": "improve-a-wiki-page",
+      "how": "Improve a wiki page"
     }
   }
 }

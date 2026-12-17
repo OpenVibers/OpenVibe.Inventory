@@ -14,6 +14,7 @@ function createAgentPages(ctx, publicViews) {
         const prefix = require('./urls').urls(ctx.config).prefix;
         if (prefix && path.startsWith(prefix)) path = path.slice(prefix.length) || '/';
         if (path === '/all') path = '/items';
+        if (path === '/index') path = '/';
         path = path.replace(/^\/(itd_[0-9A-HJKMNP-TV-Z]{26})$/, '/items/$1');
         if (path === '/') return twin(await publicViews.home({ signed: false }), path);
         if (path === '/items') return twin(await publicViews.items(query && query.get('kind') ? String(query.get('kind')) : null, { signed: false }), path);

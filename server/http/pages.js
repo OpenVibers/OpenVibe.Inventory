@@ -37,10 +37,11 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // What earns an item on another service (server/data/live-grantors.json `earn`, by Live's alias): the achievement a
 // game names, shown on the item's page.
 const EARN = (() => { try { return require('../data/live-grantors.json').earn || {}; } catch { return {}; } })();
-function earnHow(d) {
-    for (const a of (d.aliases || [])) { const alias = typeof a === 'string' ? a : a && (a.alias || a.value); if (alias && EARN[alias]) return EARN[alias].how; }
+function earnEntry(d) {
+    for (const a of (d.aliases || [])) { const alias = typeof a === 'string' ? a : a && (a.alias || a.value); if (alias && EARN[alias]) return EARN[alias]; }
     return null;
 }
+function earnHow(d) { const e = earnEntry(d); return e ? e.how : null; }
 
 /** The item's picture: its emoji, or a Media image, in a square tile tinted by rarity. */
 function art(d, { size = 'md' } = {}) {
@@ -134,7 +135,7 @@ ${raw(showcase.features({
                 title: 'What you can collect',
                 // The count is of the kinds shown: an empty kind (no issuer has defined anything in it yet) is neither a card
                 // nor counted, so "in 4 kinds" sits over four cards.
-                lede: `${plural(defs.length, 'item', 'items')} in ${plural(kinds.filter((k) => (byKind.get(k.id) || []).length).length, 'kind', 'kinds')} today. Each kind knows where it shows, so a new kind is all it takes for a new site or game to join.`,
+                lede: `${plural(kinds.filter((k) => (byKind.get(k.id) || []).length).reduce((n, k) => n + (byKind.get(k.id) || []).length, 0), 'item', 'items')} in ${plural(kinds.filter((k) => (byKind.get(k.id) || []).length).length, 'kind', 'kinds')} today. Each kind knows where it shows, so a new kind is all it takes for a new site or game to join.`,
                 // Kinds that have items, the biggest first; an empty kind waits until an issuer defines something in it.
                 items: kinds.filter((k) => (byKind.get(k.id) || []).length).sort((a, b) => byKind.get(b.id).length - byKind.get(a.id).length).map((k) => ({ icon: KIND_ICON[k.id] || 'ov:ov', title: `${k.name} · ${(byKind.get(k.id) || []).length}`, text: `${k.description || ''} Shows in ${k.surfaces.map((s) => surfaceLabel(s.surface)).join(', ')}.`, href: url(`/items?kind=${encodeURIComponent(k.id)}`) })),
             }))}
@@ -168,7 +169,7 @@ ${raw(showcase.cta({ title: me ? 'See what you have' : 'Already earned something
             title: only ? `${shown[0].name} items` : 'Every item',
             description: `${plural(defs.length, 'item', 'items')} you can earn and wear across OpenVibe, with their rarity.`,
             body: html`<h1>${only ? `${shown[0].name} items` : 'Every item'}</h1>
-<p class="lede">${only ? shown[0].description : `${plural(defs.length, 'item', 'items')} in ${plural(kinds.length, 'kind', 'kinds')}. Rarity is shown as it is.`}</p>
+<p class="lede">${only ? shown[0].description : `${plural(shown.reduce((n, k) => n + (byKind.get(k.id) || []).length, 0), 'item', 'items')} in ${plural(shown.length, 'kind', 'kinds')}. Rarity is shown as it is.`}</p>
 <nav class="inv-tabs" aria-label="Kinds"><a href="${url(`/items`)}"${only ? '' : raw(' aria-current="page"')}>All <span class="muted">${defs.length}</span></a>${kinds.filter((k) => (byKind.get(k.id) || []).length || only === k.id).map((k) => html`<a href="${url(`/items?kind=${encodeURIComponent(k.id)}`)}"${only === k.id ? raw(' aria-current="page"') : ''}>${k.name} <span class="muted">${(byKind.get(k.id) || []).length}</span></a>`)}</nav>
 ${shown.map((k) => html`<section class="inv-kind" aria-labelledby="k-${k.id.replace(/\W/g, '-')}">
   <h2 id="k-${k.id.replace(/\W/g, '-')}">${k.name} <span class="muted small">${plural((byKind.get(k.id) || []).length, 'item', 'items')} · shows in ${k.surfaces.map((s) => surfaceLabel(s.surface)).join(', ')}</span></h2>
@@ -210,8 +211,12 @@ ${shown.map((k) => html`<section class="inv-kind" aria-labelledby="k-${k.id.repl
       : html`<b>${d.supply.cap == null ? 'Unlimited' : `${d.supply.cap - d.supply.issued} of ${d.supply.cap}`}</b> ${d.supply.cap == null ? 'supply' : 'left'}`}</li>
   <li><b>${k.slots.length ? 'Wearable' : 'Collectible'}</b> ${k.slots.length ? `in the ${k.slots.map((slot) => slot === 'name_effect' ? 'Name effect' : slot.replace(/_/g, ' ')).join(', ')} slot` : 'shown on your profile'}</li>
 </ul>
-${(d.grantors || []).includes('service:quest') && d.status === 'published' ? html`<h2>How to get it</h2>
-<p>Earn it on <a href="https://openvibe.quest/">OpenVibe.Quest</a>: it is the reward for one of the quests there, given once to everyone who completes it.</p>` : ''}
+${(d.grantors || []).includes('service:quest') && d.status === 'published' ? (() => {
+    const e = earnEntry(d);
+    return e && e.quest
+        ? html`<h2>How to get it</h2><p>Earn it by completing <a href="https://openvibe.quest/quests/${e.quest}">${e.how}</a> on OpenVibe.Quest, given once to everyone who completes it.</p>`
+        : html`<h2>How to get it</h2><p>Earn it on <a href="https://openvibe.quest/">OpenVibe.Quest</a>: it is the reward for one of the quests there, given once to everyone who completes it.</p>`;
+})() : ''}
 ${(d.grantors || []).includes('service:games') && d.status === 'published' ? html`<h2>How to get it</h2>
 <p>Earn it on <a href="https://openvibe.games/">OpenVibe.Games</a>${earnHow(d) ? html`: ${earnHow(d)}` : ''}. Every player signed in with their OpenVibe account gets it once, the first time.</p>` : ''}
 <h2>Where it shows</h2>

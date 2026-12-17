@@ -38,8 +38,11 @@ const hashes = new Map();
  * specific match wins and the bar is told outright (active), the hub's own tab only on its exact address.
  */
 function lightOne(items, pathNow, absolute) {
-    const now = (String(pathNow || '/').split('?')[0].replace(/\/+$/, '')) || '/';
-    const pathOf = (href) => { try { return (new URL(href, absolute('/')).pathname.replace(/\/+$/, '')) || '/'; } catch { return href; } };
+    // /inventory/all is the prefixed name of the catalog tab whose route is /items; treat the two spellings as one
+    // place so the phone bar lights Items on the catalog (12-17, UI note #1240).
+    const canon = (p) => String(p || '/').split('?')[0].replace(/\/+$/, '').replace(/\/items$/, '/all') || '/';
+    const now = canon(pathNow);
+    const pathOf = (href) => { try { return canon(new URL(href, absolute('/')).pathname); } catch { return href; } };
     let best = -1, bestLen = -1;
     items.forEach((l, i) => {
         const p = pathOf(l.href);
@@ -161,7 +164,7 @@ function send(res, status, o) {
     // A page rendered for a signed-in person names them in the account bar: never shared caches.
     const personal = o.viewer && o.viewer.kind === 'user';
     if (!res.get('Cache-Control')) res.set('Cache-Control', !personal && o.cache ? o.cache : cache.htmlHeaders({ private: true }));
-    res.set('Vary', 'Cookie');
+    res.vary('Cookie');
     if (o.agent) {
         res.set('Link', require('openvibe-shared/agent-layer').linkHeaderTags(urls(o.config).absolute(String(o.path || '/').split('?')[0]), urls(o.config).absolute('/llms.txt')).header);
     }

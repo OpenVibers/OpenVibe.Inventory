@@ -44,6 +44,26 @@ const { boot, check, done } = require('./helpers/boot');
             assert.strictEqual(again.grantors, 0, 'a second boot changes nothing');
         });
 
+        await check('A Quest reward names its quest and links straight to it; catalog counts match the tabs; home negotiates Markdown', async () => {
+            const fire = await inv.byAlias('service:live', 'fx_fire');
+            const page = await t.get(`/items/${fire.id}`);
+            assert.ok(page.text.includes('/quests/stream-three-times'), 'Fire Name links to the exact Quest');
+            assert.ok(page.text.includes('Stream three times'), 'and names it');
+            const all = await t.get('/items');
+            const said = /<p class="lede">(\d+) items in (\d+) kinds?\./.exec(all.text);
+            assert.ok(said, all.text.slice(0, 500));
+            const nav = (all.text.match(/<nav class="inv-tabs"[\s\S]*?<\/nav>/) || [''])[0];
+            const counts = [...nav.matchAll(/<span class="muted">(\d+)<\/span>/g)].map((m) => Number(m[1]));
+            assert.strictEqual(counts[0], Number(said[1]), 'All tab count equals the caption');
+            assert.strictEqual(counts.slice(1).length, Number(said[2]), 'caption kinds equal the kind tabs');
+            const html = await t.get('/', { headers: { accept: 'text/html' } });
+            assert.match(html.headers.get('vary') || '', /Accept/i, 'plain HTML safe-caches by Accept');
+            assert.match(html.headers.get('vary') || '', /Cookie/i, 'and still by Cookie');
+            const md = await t.get('/', { headers: { accept: 'text/markdown' } });
+            assert.match(md.headers.get('content-type'), /text\/markdown/);
+            assert.match(md.headers.get('vary') || '', /Accept/i, 'the home advertises its representation');
+        });
+
         await check('Quest grants a reward: earned, idempotent per its key, Quest the actor, Live the issuer', async () => {
             const sparkle = await inv.byAlias('service:live', 'px_sparkle');
             const g = await api('/grants', { bearer: QUEST, json: { definition_id: sparkle.id, subject: A, idempotency_key: 'quest:say-hello-in-chat:1', origin: 'earned', reason: 'Quest: Say hello in chat' } });
