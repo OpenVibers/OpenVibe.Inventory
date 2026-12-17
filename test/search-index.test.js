@@ -48,13 +48,17 @@ const { boot, check, done } = require('./helpers/boot');
             assert.deepStrictEqual(pinged, [], 'nor pings anything');
         });
 
-        await check('a retired item stays in Search marked noindex; a draft is a tombstone', async () => {
+        await check('a published URL is withdrawn once when retired; a later draft stays silent', async () => {
             await s.db.exec("UPDATE inventory_definitions SET status = 'retired' WHERE id = $1", [id]);
             await searchIndex.syncId(id);
             let env = valid((await docs()).pop());
             assert.strictEqual(env.event_type, 'inventory.index_document.upserted');
             assert.strictEqual(env.payload.indexability.decision, 'noindex');
-            assert.deepStrictEqual(pinged, [], 'a noindex page is not announced');
+            assert.deepStrictEqual(pinged, [`${t.config.baseUrl}/items/${id}`, `${t.config.baseUrl}/sitemap.xml`],
+                'withdraw the exact previously indexable URL, not any fresh noindex URL');
+            pinged.length = 0;
+            await searchIndex.syncId(id);
+            assert.deepStrictEqual(pinged, [], 'unchanged retired state does not repeat the withdrawal');
             await s.db.exec("UPDATE inventory_definitions SET status = 'draft' WHERE id = $1", [id]);
             await searchIndex.syncId(id);
             env = valid((await docs()).pop());
@@ -62,6 +66,20 @@ const { boot, check, done } = require('./helpers/boot');
             assert.deepStrictEqual(pinged, [], 'a tombstone is not announced (the page leaves the sitemap)');
             assert.strictEqual((await t.get(`/items/${id}`)).status, 404);
             await s.db.exec("UPDATE inventory_definitions SET status = 'published' WHERE id = $1", [id]);
+        });
+
+        await check('a never-published retired definition remains noindex and never nominates its URL', async () => {
+            const never = 'itd_01JZ0000000000000000000055';
+            await s.db.exec(`INSERT INTO inventory_definitions
+                (id,kind,name,art,rarity,issuer,status,created_at,updated_at)
+                SELECT $1,kind,'Never published fixture',art,rarity,issuer,'retired',created_at,updated_at
+                FROM inventory_definitions WHERE id = $2`, [never, id]);
+            pinged.length = 0;
+            await searchIndex.syncId(never);
+            const env = valid((await docs()).pop());
+            assert.strictEqual(env.payload.id, never);
+            assert.strictEqual(env.payload.indexability.decision, 'noindex');
+            assert.deepStrictEqual(pinged, [], 'without prior public route proof there is no external ping');
         });
 
         await check('the definition writes name what they changed, and the change is synced', async () => {
