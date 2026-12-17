@@ -195,6 +195,12 @@ function multipart(fields, file) {
             const gift = await inv.grant(`user:${alice.subject}`, { definition_id: badge.id, subject: alice.subject, idempotency_key: 'ws:after-retire', origin: 'granted' }).catch((e) => e);
             assert.strictEqual(gift.code, 'inventory.not_published', 'nobody gives it any more');
         });
+    await check('signed-out Workshop buttons name the sign-in gate', async () => {
+        const r = await t.get('/workshop');
+        assert.strictEqual(r.status, 200, r.text);
+        assert.ok(r.text.includes('Sign in to make a badge'));
+        assert.ok(r.text.includes('Sign in to see your badges'));
+    });
     } finally {
         await t.close();
     }

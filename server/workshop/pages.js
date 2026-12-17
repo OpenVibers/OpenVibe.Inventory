@@ -62,7 +62,7 @@ function createWorkshopRoutes(ctx) {
     const notice = (req) => html`${req.query.done ? html`<p class="notice ok" role="status">${String(req.query.done).slice(0, 200)}</p>` : ''}${req.query.error ? html`<p class="notice bad" role="alert">${String(req.query.error).slice(0, 200)}</p>` : ''}`;
 
     // ── The Workshop ─────────────────────────────────────────
-    async function workshopPage() {
+    async function workshopPage(req) {
         const published = await inv.workshopItems({ status: 'published', limit: 200 });
         return {
             // A public page in search, as the sitemap says (it was noindex by default).
@@ -70,7 +70,7 @@ function createWorkshopRoutes(ctx) {
             description: 'Badges made by people in the OpenVibe community, reviewed by staff, given free by their makers.',
             body: html`<h1>The Workshop</h1>
 <p class="lede">Badges made by people in the community. Make one, staff review it, then you give it to the people you choose: your viewers, your server, the friends you played with. Every badge here is free: nothing in the Workshop is sold or traded.</p>
-<p><a class="inv-btn primary" href="${url(`/workshop/new`)}">Make a badge</a> <a class="inv-btn" href="${url(`/workshop/mine`)}">Your badges</a></p>
+${signedIn(req) ? html`<p><a class="inv-btn primary" href="${url(`/workshop/new`)}">Make a badge</a> <a class="inv-btn" href="${url(`/workshop/mine`)}">Your badges</a></p>` : html`<p><a class="inv-btn primary" href="${url(`/workshop/new`)}">Sign in to make a badge</a> <a class="inv-btn" href="${url(`/workshop/mine`)}">Sign in to see your badges</a></p>`}
 <h2>How it works</h2>
 <ol class="ws-steps">
   <li><strong>Make it.</strong> A square PNG or WebP, ${MIN_SIDE}–${MAX_SIDE} pixels, at most ${MAX_BYTES / 1024} KB, that you made or may use, a name, and how many may ever exist (up to ${WORKSHOP.maxCap.toLocaleString('en-US')}).</li>
@@ -81,7 +81,7 @@ function createWorkshopRoutes(ctx) {
 ${published.length ? html`<ul class="inv-grid">${published.map((d) => html`<li class="inv-card r-${d.rarity}"><a class="inv-card-link" href="${url(`/items/${d.id}`)}"><span class="inv-art inv-art-md r-${d.rarity}">${img(d)}</span><span class="inv-card-body"><span class="inv-card-name">${d.name}</span><span class="inv-rarity r-${d.rarity}">${RARITY_LABEL[d.rarity]}</span></span></a>${d.credit && d.credit.name ? html`<p class="inv-card-meta">by @${d.credit.name} · ${d.supply.issued} given</p>` : ''}</li>`)}</ul>` : html`<p class="muted">None yet. Yours could be the first.</p>`}`,
         };
     }
-    r.get('/workshop', async (req, res) => page(req, res, await workshopPage()));
+    r.get('/workshop', async (req, res) => page(req, res, await workshopPage(req)));
 
     // ── Make a badge ─────────────────────────────────────────
     r.get('/workshop/new', async (req, res) => {
