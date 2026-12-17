@@ -20,6 +20,7 @@ const lit = (p) => lightOne(bar, p, absolute).filter((l) => l.active).map((l) =>
 assert.deepStrictEqual(lit('/inventory/workshop'), ['Workshop'], 'the Workshop, not Yours');
 assert.deepStrictEqual(lit('/inventory/workshop/new?x=1'), ['Workshop'], 'a page inside it too');
 assert.deepStrictEqual(lit('/inventory/items'), ['Items']);
+assert.deepStrictEqual(lit('/inventory/all'), ['Items'], 'the catalog address /inventory/all lights Items (note #1240)');
 assert.deepStrictEqual(lit('/inventory'), ['Yours']);
 assert.deepStrictEqual(lit('/inventory/'), ['Yours']);
 assert.deepStrictEqual(lit('/inventory/i/crown'), ['Yours'], 'an item page belongs to the section home');
