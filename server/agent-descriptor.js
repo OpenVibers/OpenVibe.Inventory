@@ -1,7 +1,7 @@
 'use strict';
 // What inventory.openvibe.network tells an agent about itself (openvibe-shared/agent-layer): /.well-known/agent.json.
-// Every field is something this site really serves: the public catalog and item API at /api/v1, and the public
-// catalog pages. There is no documentation page of its own (the API is described in the README), so `docs` is omitted.
+// This site serves the public catalog, item API and OpenAPI. Services renders the public Inventory API guide
+// from OpenVibe.Contracts.
 module.exports = {
     id: 'inventory',
     name: 'OpenVibe.Inventory',
@@ -10,6 +10,7 @@ module.exports = {
     site: 'inventory.openvibe.network',
     api: '/api/v1',
     openapi: '/openapi.json',
+    docs: 'https://openvibe.services/docs/api/inventory',
     policy: {
         auth: ['none', 'Network OIDC'],
     },
