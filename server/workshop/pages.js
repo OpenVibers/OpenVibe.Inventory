@@ -62,7 +62,7 @@ function createWorkshopRoutes(ctx) {
     const notice = (req) => html`${req.query.done ? html`<p class="notice ok" role="status">${String(req.query.done).slice(0, 200)}</p>` : ''}${req.query.error ? html`<p class="notice bad" role="alert">${String(req.query.error).slice(0, 200)}</p>` : ''}`;
 
     // ── The Workshop ─────────────────────────────────────────
-    async function workshopPage() {
+    async function workshopPage(req) {
         const published = await inv.workshopItems({ status: 'published', limit: 200 });
         return {
             // A public page in search, as the sitemap says (it was noindex by default).
@@ -81,7 +81,7 @@ ${signedIn(req) ? html`<p><a class="inv-btn primary" href="${url(`/workshop/new`
 ${published.length ? html`<ul class="inv-grid">${published.map((d) => html`<li class="inv-card r-${d.rarity}"><a class="inv-card-link" href="${url(`/items/${d.id}`)}"><span class="inv-art inv-art-md r-${d.rarity}">${img(d)}</span><span class="inv-card-body"><span class="inv-card-name">${d.name}</span><span class="inv-rarity r-${d.rarity}">${RARITY_LABEL[d.rarity]}</span></span></a>${d.credit && d.credit.name ? html`<p class="inv-card-meta">by @${d.credit.name} · ${d.supply.issued} given</p>` : ''}</li>`)}</ul>` : html`<p class="muted">None yet. Yours could be the first.</p>`}`,
         };
     }
-    r.get('/workshop', async (req, res) => page(req, res, await workshopPage()));
+    r.get('/workshop', async (req, res) => page(req, res, await workshopPage(req)));
 
     // ── Make a badge ─────────────────────────────────────────
     r.get('/workshop/new', async (req, res) => {
