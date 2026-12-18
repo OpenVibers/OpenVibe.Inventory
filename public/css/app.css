@@ -22,7 +22,7 @@ pre code { overflow-wrap: normal; }
 table { border-collapse: collapse; width: 100%; font-size: .92rem; }
 th, td { text-align: left; vertical-align: top; padding: 7px 9px; border-bottom: 1px solid var(--border, #1f2d47); }
 th { color: var(--text-secondary, #96a7c2); font-weight: 600; }
-.badge { display: inline-block; font-size: .75rem; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); white-space: nowrap; line-height: 1.6; }
+.badge { display: inline-block; max-width: 100%; font-size: .75rem; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
 .badge.ok { border-color: color-mix(in srgb, var(--success, #22c55e) 45%, transparent); color: var(--success-text, var(--success, #22c55e)); }
 .badge.info { border-color: color-mix(in srgb, var(--info, #38bdf8) 45%, transparent); color: var(--info-text, var(--info, #38bdf8)); }
 .badge.warn { border-color: color-mix(in srgb, var(--warning, #f59e0b) 45%, transparent); color: var(--warning-text, var(--warning, #f59e0b)); }
@@ -183,7 +183,7 @@ button.sc-btn.sc-primary { border: 0; }
 .inv-slot.is-empty { border-style: dashed; }
 .inv-slot-t { display: grid; min-width: 0; line-height: 1.25; }
 .inv-slot-t small { font-size: .7rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted, #7386a3); }
-.inv-slot-t b { font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-slot-t b { font-size: .9rem; overflow-wrap: anywhere; white-space: normal; }
 .inv-slot.is-empty .inv-slot-t b { font-weight: 500; color: var(--text-secondary, #96a7c2); }
 .inv-art-sm { width: 40px; height: 40px; font-size: 21px; border-radius: 11px; }
 .inv-art-none { background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--text-muted, #7386a3) 16%, transparent) 6px 7px); border: 1px dashed var(--border-light, #2c3d5c); }
