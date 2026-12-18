@@ -183,7 +183,7 @@ button.sc-btn.sc-primary { border: 0; }
 .inv-slot.is-empty { border-style: dashed; }
 .inv-slot-t { display: grid; min-width: 0; line-height: 1.25; }
 .inv-slot-t small { font-size: .7rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted, #7386a3); }
-.inv-slot-t b { font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-slot-t b { font-size: .9rem; overflow-wrap: anywhere; white-space: normal; }
 .inv-slot.is-empty .inv-slot-t b { font-weight: 500; color: var(--text-secondary, #96a7c2); }
 .inv-art-sm { width: 40px; height: 40px; font-size: 21px; border-radius: 11px; }
 .inv-art-none { background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--text-muted, #7386a3) 16%, transparent) 6px 7px); border: 1px dashed var(--border-light, #2c3d5c); }
