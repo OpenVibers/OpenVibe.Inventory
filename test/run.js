@@ -13,11 +13,12 @@
 'use strict';
 const { run } = require('openvibe-shared/test-runner');
 
-// VERBOSE=1 also prints every file's output, then the summary again.
+// VERBOSE=1 also prints every file's output, then the summary again. A failed file's output is
+// always printed: an assertion failure must be readable without knowing to re-run with VERBOSE=1.
 run({ dir: __dirname, timeoutMs: 60000, pad: 34, parallel: 1 }).then((r) => {
-    if (process.env.VERBOSE) {
-        for (const t of r.results) console.log(`\n── ${t.file} ──\n${t.output.trimEnd()}`);
-        console.log(`\n${r.summary}`);
+    for (const t of r.results) {
+        if (process.env.VERBOSE || t.state === 'fail') console.log(`\n── ${t.file} ──\n${t.output.trimEnd()}`);
     }
+    if (process.env.VERBOSE) console.log(`\n${r.summary}`);
     process.exit(r.exitCode);
 }, (err) => { console.error(err); process.exit(1); });
