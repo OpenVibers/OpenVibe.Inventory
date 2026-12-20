@@ -84,6 +84,25 @@ const check = async (name, fn) => {
         assert.notStrictEqual(routes.publicViews.updates().description, SHARED, 'updates no longer falls back to the home summary');
     });
 
+    await check('served /updates carries its dedicated title and social tags, not the home summary', async () => {
+        const { boot } = require('./helpers/boot');
+        const { UPDATES_DESCRIPTION } = require('../server/home-summary');
+        const t = await boot();
+        try {
+            const r = await t.get('/updates');
+            assert.strictEqual(r.status, 200, 'updates answers');
+            const title = titleOf(r.text);
+            assert.ok(title.includes('What shipped on OpenVibe.Inventory'), `updates title: ${title}`);
+            assert.ok(title.length <= 60, `updates title too long (${title.length})`);
+            assert.strictEqual(metaOf(r.text, 'og:title'), title, 'og:title matches the updates title');
+            assert.strictEqual(metaOf(r.text, 'twitter:title'), title, 'twitter:title matches the updates title');
+            assert.strictEqual(metaOf(r.text, 'description'), UPDATES_DESCRIPTION, 'meta description is the dedicated updates copy');
+            assert.strictEqual(metaOf(r.text, 'og:description'), UPDATES_DESCRIPTION, 'og:description is the dedicated updates copy');
+            assert.strictEqual(metaOf(r.text, 'twitter:description'), UPDATES_DESCRIPTION, 'twitter:description is the dedicated updates copy');
+            assert.notStrictEqual(metaOf(r.text, 'description'), SHARED, 'updates does not serve the home summary');
+        } finally { await t.close?.(); }
+    });
+
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
     console.log('\nall passed');
 })().catch((e) => { console.error(e); process.exit(1); });
