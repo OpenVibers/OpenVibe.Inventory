@@ -15,17 +15,20 @@ const { run } = require('openvibe-shared/test-runner');
 
 // VERBOSE=1 also prints every file's output, then the summary again. A failed file's output is
 // always printed: an assertion failure must be readable without knowing to re-run with VERBOSE=1.
-run({ dir: __dirname, timeoutMs: 60000, pad: 34, parallel: 1 }).then((r) => {
-    // Synchronous writes: process.exit() right after console.log truncates piped output
-    // (a long failure kept only part of its bytes through a CI-style pipe), so the promised
-    // failure output must be flushed before exiting.
-    const fs = require('fs');
+run({ dir: __dirname, timeoutMs: 60000, pad: 34, parallel: 1 }).then(async (r) => {
+    // Flush before exiting: process.exit() right after console.log truncates piped output, and
+    // writeSync throws on an active, slow or delayed pipe (turning a passing run into exit 1).
+    // Awaiting the write callback waits for the drain instead; a reader that has already gone
+    // (EPIPE, e.g. `| head`) keeps the run's own exit code rather than replacing it.
+    const flush = (stream, text) => new Promise((resolve) => {
+        if (!text) return resolve();
+        stream.write(text, () => resolve());
+    });
     let out = '';
     for (const t of r.results) {
         if (process.env.VERBOSE || t.state === 'fail') out += `\n── ${t.file} ──\n${t.output.trimEnd()}\n`;
     }
     if (process.env.VERBOSE) out += `\n${r.summary}\n`;
-    const writeAll = (fd, text) => { const buf = Buffer.from(text); let off = 0; while (off < buf.length) off += fs.writeSync(fd, buf, off, buf.length - off); };
-    if (out) writeAll(1, out);
+    await flush(process.stdout, out);
     process.exit(r.exitCode);
-}, (err) => { const fs = require('fs'); const text = `${(err && err.stack) || err}\n`; const buf = Buffer.from(text); let off = 0; while (off < buf.length) off += fs.writeSync(2, buf, off, buf.length - off); process.exit(1); });
+}, async (err) => { await new Promise((resolve) => process.stderr.write(`${(err && err.stack) || err}\n`, () => resolve())); process.exit(1); });
