@@ -16,9 +16,7 @@ const cache = require('openvibe-shared/cache-policy');
 const { asyncRouter } = require('./router');
 
 const SITE_NAME = 'OpenVibe.Inventory';
-// One shared home summary: JSON-LD, llms.txt, llms-full and the layout default
-// (identical literal there, pinned by the seo test) all serve this text.
-const DESCRIPTION = 'OpenVibe.Inventory — collect items, badges and effects earned across OpenVibe sites and games, and wear them in chat, on streams and profiles.';
+const { DESCRIPTION } = require('../home-summary');
 const { urls } = require('../urls');
 const DISALLOW = ['/auth/', '/api/'];
 // The two routes that need a subject point at the API reference, not at a URL that answers 400.
