@@ -1,73 +1,206 @@
 'use strict';
-// The runner's own output contract (test/run.js): a failed file's output is shown without
-// VERBOSE — completely, through active/slow pipes, even when long or the failure is an early
-// error far above the tail — a passing file stays quiet unless VERBOSE (and a long verbose
-// pass still exits 0), and exit codes do not change with printing. Exercised by spawning the
-// real runner over probe files in an isolated temporary suite: probes never live in this
-// repo's test/ directory, so an overlapping full-suite run cannot discover them mid-test.
-const assert = require('assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawn } = require('child_process');
+// Exercise the real Inventory/Shared runner in separate, disposable suites with actual OS pipes.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 
-const ROOT = path.join(__dirname, '..');
-const suiteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-runner-suite-'));
-fs.copyFileSync(path.join(__dirname, 'run.js'), path.join(suiteDir, 'run.js'));
-fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(suiteDir, 'node_modules'), 'dir');
+const dependencies = path.join(__dirname, '..', 'node_modules');
 
-function probe(name, body) {
-    fs.writeFileSync(path.join(suiteDir, `zz-runner-probe-${name}.test.js`), body);
+function makeSuite() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-runner-suite-'));
+    try {
+        fs.copyFileSync(path.join(__dirname, 'run.js'), path.join(dir, 'run.js'));
+        fs.symlinkSync(dependencies, path.join(dir, 'node_modules'), 'junction');
+        return dir;
+    } catch (err) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw err;
+    }
 }
 
-/** Spawn the copied runner, holding its stdout paused briefly so the pipe backs up mid-write. */
-function runSlow(word, { verbose = false, strict = false, delayMs = 400 } = {}) {
+function payload(marker, rows = 1) {
+    const rowsOf = (c) => Array.from({ length: rows }, (_, i) => `${marker} ${c.repeat(68)} ${i}\n`).join('');
+    return `${marker} HEAD café\n${rowsOf('a')}${marker} MIDDLE\n${rowsOf('b')}${marker} END\n \t\n\n`;
+}
+
+function probe(dir, name, body, fd = 1, failure = '') {
+    fs.writeFileSync(path.join(dir, `probe-${name}.test.js`), `
+        'use strict';
+        const { writeSync } = require('node:fs');
+        const b = Buffer.from(${JSON.stringify(body)});
+        let n = 0;
+        while (n < b.length) n += writeSync(${fd}, b, n, b.length - n);
+        ${failure ? (fd === 2 ? `throw new Error(${JSON.stringify(failure)});`
+            : `writeSync(1, new Error(${JSON.stringify(failure)}).stack + '\\n'); process.exitCode = 1;`) : ''}
+    `);
+}
+
+function run(dir, name, { verbose = false, strict = null, stdout = 'active', stderr = 'active', requireFile = null } = {}) {
     return new Promise((resolve, reject) => {
         const env = { ...process.env };
-        if (verbose) env.VERBOSE = '1'; else delete env.VERBOSE;
-        const child = spawn(process.execPath, ['run.js', word, ...(strict ? ['--strict'] : [])], { cwd: suiteDir, env });
-        let out = '';
-        child.stdout.setEncoding('utf8');
-        child.stdout.pause();
-        const timer = setTimeout(() => child.stdout.resume(), delayMs);
-        child.stdout.on('data', (d) => { out += d; });
-        child.stderr.on('data', (d) => { out += d; });
-        child.on('error', reject);
-        child.on('close', (code) => { clearTimeout(timer); resolve({ status: code, stdout: out }); });
+        for (const key of ['VERBOSE', 'OV_TEST_STRICT', 'OV_TEST_ALLOW_EMPTY', 'OV_TEST_CACHE_DIR', 'OV_REQUIRE_CHROME']) delete env[key];
+        if (verbose) env.VERBOSE = '1';
+        if (strict === 'env') env.OV_TEST_STRICT = '1';
+        const args = [...(requireFile ? ['--require', requireFile] : []), 'run.js', name];
+        if (strict === 'flag') args.push('--strict');
+        const child = spawn(process.execPath, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        const timers = new Set();
+        function later(fn, delay) {
+            const t = setTimeout(() => { timers.delete(t); fn(); }, delay);
+            timers.add(t);
+        }
+        function observe(stream, mode) {
+            const chunks = [];
+            if (mode === 'closed') { stream.destroy(); return chunks; }
+            if (mode === 'close-on-data') {
+                stream.once('data', () => stream.destroy());
+                return chunks;
+            }
+            stream.on('data', (data) => {
+                chunks.push(data);
+                if (mode === 'throttled') {
+                    stream.pause();
+                    later(() => stream.resume(), 5);
+                }
+            });
+            if (mode === 'delayed') {
+                stream.pause();
+                later(() => stream.resume(), 400);
+            }
+            return chunks;
+        }
+        const out = observe(child.stdout, stdout);
+        const err = observe(child.stderr, stderr);
+        later(() => child.kill(), 15000);
+        child.once('error', (e) => {
+            for (const t of timers) clearTimeout(t);
+            reject(e);
+        });
+        child.once('close', (status, signal) => {
+            for (const t of timers) clearTimeout(t);
+            if (signal) return reject(new Error(`test runner closed by ${signal}`));
+            resolve({ status, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
+        });
     });
 }
 
-(async () => {
-    try {
-        probe('early', `'use strict';\nconst fs = require('fs');\nlet s = 'EARLY_MARKER\\n';\nfor (let i = 0; i < 200; i++) s += 'filler ' + i + '\\n';\nfs.writeSync(1, s);\nthrow new Error('early boom');\n`);
-        const early = await runSlow('zz-runner-probe-early');
-        assert.strictEqual(early.status, 1, 'early-error run exits 1');
-        assert.ok(early.stdout.includes('EARLY_MARKER'), 'early error shown without VERBOSE through a delayed pipe');
-        assert.ok(early.stdout.includes('early boom'), 'early error stack shown without VERBOSE');
+function expectPayload(actual, expected, label) {
+    // Check the entire emitted payload, including the middle and trailing whitespace, not just marker substrings.
+    assert.ok(actual.includes(Buffer.from(expected)), `${label}: all ${Buffer.byteLength(expected)} bytes survive`);
+}
 
-        probe('long', `'use strict';\nconst fs = require('fs');\nlet big = 'HEAD_MARKER\\n';\nfor (let i = 0; i < 4000; i++) big += 'y'.repeat(64) + i + '\\n';\nbig += 'MIDDLE_MARKER\\n';\nfor (let i = 0; i < 4000; i++) big += 'z'.repeat(64) + i + '\\n';\nbig += 'TAIL_MARKER\\n';\nconst buf = Buffer.from(big); let off = 0; while (off < buf.length) off += fs.writeSync(1, buf, off, buf.length - off);\nthrow new Error('long boom');\n`);
-        const long = await runSlow('zz-runner-probe-long');
-        assert.strictEqual(long.status, 1, 'long-failure run exits 1');
-        for (const marker of ['HEAD_MARKER', 'MIDDLE_MARKER', 'TAIL_MARKER']) {
-            assert.ok(long.stdout.includes(marker), `${marker} survives the flush through a delayed pipe`);
+(async () => {
+    const suites = [];
+    try {
+        const testDir = makeSuite();
+        suites.push(testDir);
+        const otherDir = makeSuite();
+        suites.push(otherDir);
+
+        const short = payload('SHORT');
+        const long = payload('LONG', 3900);
+        const passing = payload('PASS', 3900);
+        probe(testDir, 'short-fail', short, 2, 'short assertion failure');
+        probe(testDir, 'long-fail', long, 1, 'long assertion failure');
+        probe(testDir, 'verbose-pass', passing, 2);
+        fs.writeFileSync(path.join(testDir, 'probe-skip.test.js'), "console.log('probe: skipped (no fixture here)');\n");
+
+        // The small real assertion and large payload actually cross stdout/stderr from their child.
+        // Shared intentionally forwards a test file's combined stdout/stderr to the runner's stdout.
+        for (const mode of ['active', 'throttled', 'delayed']) {
+            const fail = await run(testDir, 'long-fail', { stdout: mode });
+            assert.equal(fail.status, 1, `${mode} long failure`);
+            expectPayload(fail.stdout, long, `${mode} failing stdout`);
+            assert.match(fail.stdout.toString(), /long assertion failure/);
+            assert.equal(fail.stderr.length, 0);
+
+            const loud = await run(testDir, 'verbose-pass', { verbose: true, stdout: mode });
+            assert.equal(loud.status, 0, `${mode} long verbose pass`);
+            expectPayload(loud.stdout, passing, `${mode} successful test stderr`);
+            assert.equal(loud.stderr.length, 0);
+        }
+        const early = await run(testDir, 'short-fail', { stdout: 'delayed' });
+        assert.equal(early.status, 1);
+        expectPayload(early.stdout, short, 'short failing test stderr');
+        assert.match(early.stdout.toString(), /short assertion failure/);
+        const quiet = await run(testDir, 'verbose-pass', { stdout: 'delayed' });
+        assert.equal(quiet.status, 0);
+        assert.match(quiet.stdout.toString(), /1\/1 test files passed/);
+        assert.ok(!quiet.stdout.includes('PASS HEAD'), 'a quiet pass prints only the status and summary');
+
+        for (const verbose of [false, true]) {
+            const shutPass = await run(testDir, 'verbose-pass', { verbose, stdout: 'closed' });
+            assert.equal(shutPass.status, 0, 'closing stdout preserves the real passing result');
+            assert.equal(shutPass.stderr.length, 0, 'stdout closure is not an uncaught error');
+        }
+        const shutMidPass = await run(testDir, 'verbose-pass', { verbose: true, stdout: 'close-on-data' });
+        assert.equal(shutMidPass.status, 0, 'closing stdout during output preserves the real passing result');
+        assert.equal(shutMidPass.stderr.length, 0, 'mid-write EPIPE is not an uncaught error');
+        const shutFail = await run(testDir, 'long-fail', { stdout: 'close-on-data' });
+        assert.equal(shutFail.status, 1);
+        assert.equal(shutFail.stderr.length, 0, 'failed test status is not an uncaught EPIPE on stdout');
+        const shutStderrPass = await run(testDir, 'verbose-pass', { verbose: true, stderr: 'closed' });
+        assert.equal(shutStderrPass.status, 0);
+        expectPayload(shutStderrPass.stdout, passing, 'test output survives closing the runner’s stderr');
+
+        // Make the actual Shared run reject early, driving the Inventory runner's own stderr path.
+        const fatal = payload('TOPLEVEL', 3900);
+        const failedScan = path.join(testDir, 'fail-scan.cjs');
+        fs.writeFileSync(failedScan, `
+            const fs = require('node:fs');
+            const readDir = fs.readdirSync;
+            fs.readdirSync = (dir, ...args) => {
+                if (dir !== __dirname) return readDir(dir, ...args);
+                const err = new Error('fixture scan failed');
+                err.stack = ${JSON.stringify(fatal)};
+                throw err;
+            };
+        `);
+        for (const mode of ['active', 'throttled', 'delayed']) {
+            const fail = await run(testDir, 'unused', { requireFile: failedScan, stderr: mode });
+            assert.equal(fail.status, 1);
+            assert.equal(fail.stdout.length, 0);
+            expectPayload(fail.stderr, fatal, `${mode} runner stderr`);
+        }
+        for (const mode of ['closed', 'close-on-data']) {
+            const closedStderr = await run(testDir, 'unused', { requireFile: failedScan, stderr: mode });
+            assert.equal(closedStderr.status, 1);
+            assert.equal(closedStderr.stdout.length, 0);
         }
 
-        probe('pass', `'use strict';\nconst fs = require('fs');\nlet s = 'PASS_MARKER\\n';\nfor (let i = 0; i < 4000; i++) s += 'p'.repeat(64) + i + '\\n';\ns += 'PASS_TAIL\\n';\nconst buf = Buffer.from(s); let off = 0; while (off < buf.length) off += fs.writeSync(1, buf, off, buf.length - off);\n`);
-        const quiet = await runSlow('zz-runner-probe-pass');
-        assert.strictEqual(quiet.status, 0, 'passing run exits 0');
-        assert.ok(!quiet.stdout.includes('PASS_MARKER'), 'passing file output stays quiet without VERBOSE');
-        const loud = await runSlow('zz-runner-probe-pass', { verbose: true });
-        assert.strictEqual(loud.status, 0, 'a long verbose pass still exits 0 (flush must not become the failure)');
-        assert.ok(loud.stdout.includes('PASS_MARKER') && loud.stdout.includes('PASS_TAIL'), 'VERBOSE prints the long passing output completely');
+        // EPIPE alone is benign. Other errors must continue to surface.
+        const otherError = path.join(testDir, 'output-error.cjs');
+        fs.writeFileSync(otherError, "setImmediate(() => process.stdout.emit('error', Object.assign(new Error('fixture EIO output failure'), {code:'EIO'})));\n");
+        const unexpected = await run(testDir, 'verbose-pass', { requireFile: otherError });
+        assert.equal(unexpected.status, 1);
+        assert.match(unexpected.stderr.toString(), /fixture EIO output failure/);
 
-        probe('skip', `'use strict';\nconsole.log('probe: skipped (no fixture here)');\n`);
-        const lenient = await runSlow('zz-runner-probe-skip');
-        assert.strictEqual(lenient.status, 0, 'a skip alone exits 0 without --strict');
-        const strict = await runSlow('zz-runner-probe-skip', { strict: true });
-        assert.strictEqual(strict.status, 1, 'a skip exits 1 with --strict');
+        for (const [strict, status] of [[null, 0], ['flag', 1], ['env', 1]]) {
+            const skip = await run(testDir, 'probe-skip', { strict });
+            assert.equal(skip.status, status, `skip result in ${strict || 'ordinary'} mode`);
+            assert.match(skip.stdout.toString(), /1 skipped/);
+            assert.equal(skip.stdout.toString().includes('strict: skips fail the run'), Boolean(strict));
+        }
 
-        console.log('runner-output: ok');
+        probe(testDir, 'isolated', 'isolated first suite\n');
+        probe(otherDir, 'isolated', 'isolated second suite\n');
+        const checks = await Promise.allSettled([
+            run(testDir, 'probe-isolated', { verbose: true }),
+            run(otherDir, 'probe-isolated', { verbose: true }),
+        ]);
+        for (const item of checks) if (item.status === 'rejected') throw item.reason;
+        const [first, second] = checks.map(({ value }) => value);
+        assert.equal(first.status, 0);
+        assert.equal(second.status, 0);
+        assert.match(first.stdout.toString(), /isolated first suite/);
+        assert.doesNotMatch(first.stdout.toString(), /isolated second suite/);
+        assert.match(second.stdout.toString(), /isolated second suite/);
+        assert.doesNotMatch(second.stdout.toString(), /isolated first suite/);
+
+        console.log('runner-output: quiet/verbose, intact pipes, closed pipes, strictness and parallel suites pass');
     } finally {
-        fs.rmSync(suiteDir, { recursive: true, force: true });
+        for (const dir of suites) fs.rmSync(dir, { recursive: true, force: true });
     }
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((err) => { console.error(err); process.exitCode = 1; });
