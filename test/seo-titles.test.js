@@ -10,6 +10,7 @@ const http = require('http');
 const express = require('express');
 const { renderPage } = require('../server/render/layout');
 const { createDiscoveryRoutes, homeJsonLd, publicPages, DESCRIPTION } = require('../server/http/discovery');
+const { createPageRoutes } = require('../server/http/pages');
 
 const SHARED = 'OpenVibe.Inventory — collect items, badges and effects earned across OpenVibe sites and games, and wear them in chat, on streams and profiles.';
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
@@ -70,6 +71,17 @@ const check = async (name, fn) => {
             assert.strictEqual(full.status, 200);
             assert.ok(full.body.includes(SHARED), 'served llms-full home text is the shared summary');
         } finally { server.close(); }
+    });
+
+    await check('one shared constant feeds layout, discovery and the home route; updates has its own copy', () => {
+        const summary = require('../server/home-summary');
+        assert.strictEqual(summary.DESCRIPTION, SHARED, 'home-summary DESCRIPTION is the shared text');
+        assert.strictEqual(DESCRIPTION, summary.DESCRIPTION, 'discovery re-exports the shared constant');
+        assert.strictEqual(metaOf(page({}), 'description'), summary.DESCRIPTION, 'layout default reads the shared constant');
+        assert.ok(summary.UPDATES_DESCRIPTION && summary.UPDATES_DESCRIPTION.length <= 160, 'updates has dedicated copy within 160');
+        const routes = createPageRoutes({ config, inv: {} });
+        assert.strictEqual(routes.publicViews.updates().description, summary.UPDATES_DESCRIPTION, 'updates page uses its dedicated description');
+        assert.notStrictEqual(routes.publicViews.updates().description, SHARED, 'updates no longer falls back to the home summary');
     });
 
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

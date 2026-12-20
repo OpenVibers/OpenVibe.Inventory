@@ -10,6 +10,7 @@
  */
 const crypto = require('crypto');
 const { urls } = require('../urls');
+const { DESCRIPTION } = require('../home-summary');
 const ovServe = require('openvibe-shared/serve');
 const fs = require('fs');
 const path = require('path');
@@ -111,9 +112,7 @@ function renderPage(o) {
         title: o.title || `${SITE_NAME}: ${TAGLINE}`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        // One shared home summary (discovery DESCRIPTION, llms.txt, llms-full):
-        // the searched collect/earn/wear words, complete at 142 characters.
-        description: o.description || 'OpenVibe.Inventory — collect items, badges and effects earned across OpenVibe sites and games, and wear them in chat, on streams and profiles.',
+        description: o.description || DESCRIPTION,
         canonical,
         robots: o.index ? 'index, follow' : 'noindex, nofollow',
         // A page with a Markdown twin (o.agent) advertises it in the head and the Link header; the twin itself
