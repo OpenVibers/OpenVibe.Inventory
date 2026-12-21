@@ -1,0 +1,166 @@
+'use strict';
+/**
+ * Inventory's public site feed (plan 10c, feed coverage v2): GET /api/v1/feed/public serves only the newest published
+ * public item definitions as feed.item@1 cards (openvibe-shared/feed-source), anonymous, with CORS, 60 s cache,
+ * ETag/304 and 503 on a database failure. Drafts, items in review, retired items, malformed rows, instances,
+ * ownership, equipped sets, ledger rows, subjects, credit names, issuers and attributes never appear.
+ */
+const assert = require('assert');
+const { boot, check, done } = require('./helpers/boot');
+
+const id = (n) => `itd_${String(n).padStart(26, '0')}`;
+const INST = `inv_${String(1).padStart(26, '0')}`;
+const T0 = '2026-12-01T00:00:00.000Z';
+
+async function addDefinition(t, d) {
+    await t.ctx.s.db.exec(`INSERT INTO inventory_definitions
+        (id, kind, name, description, art, rarity, attributes, issuer, status, created_at, updated_at, published_at, credit_subject, credit_name)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [d.id, d.kind, d.name, d.description == null ? null : d.description, JSON.stringify(d.art || { emoji: '◆' }),
+        d.rarity || 'common', JSON.stringify(d.attributes || {}), d.issuer || 'service:live', d.status || 'published',
+        d.created_at || T0, d.updated_at || T0, d.published_at === undefined ? null : d.published_at,
+        d.credit_subject || null, d.credit_name || null]);
+}
+
+(async () => {
+    const t = await boot({ env: { PUBLIC_URL: 'https://openvibe.my/inventory' } });
+    const alice = t.network.addUser('alice');
+    const HOSTILE_TITLE = '<b>Neon</b> <script>alert(1)</script>Badge\u0007\u202e';
+    const HOSTILE_DESC = '<img src=x onerror=alert(1)> A <i>shiny</i>\u0007 badge\u001b with\u200b glow ' + 'x'.repeat(520);
+    const EXPECTED = [id(11), id(10), id(20), id(19), id(12), id(30)];
+    const PRIVATE = ['PRIVATE_CREDIT_MARKER', 'PRIVATE_OWNERSHIP_MARKER', 'PRIVATE_GRANT_KEY_MARKER', 'PRIVATE_REASON_MARKER',
+        'PRIVATE_LEDGER_MARKER', 'DRAFT_MARKER', 'REVIEW_MARKER', 'RETIRED_MARKER', 'MALFORMED_ID_MARKER', 'MALFORMED_DATE_MARKER',
+        alice.subject, 'service:live', 'user:', 'issuer', 'credit', 'attributes', 'supply', 'actor', 'grantors', 'aliases'];
+    let first;
+    try {
+        // Start from the test's own definitions (a fresh boot seeds Live's 70 published cosmetics).
+        await t.ctx.s.db.exec('DELETE FROM inventory_definitions');
+
+        // Published public items: newest first, a tie broken by id DESC, hostile text, long text, and a Workshop badge.
+        await addDefinition(t, { id: id(11), kind: 'live.chat_tag', name: HOSTILE_TITLE, description: HOSTILE_DESC, rarity: 'rare', published_at: '2026-12-11T09:30:00.000Z' });
+        await addDefinition(t, { id: id(10), kind: 'live.hat', name: 'Aurora Crown', description: 'A glowing crown for the night sky.', rarity: 'legendary', published_at: '2026-12-10T12:00:00.000Z' });
+        await addDefinition(t, { id: id(20), kind: 'live.name_effect', name: 'Twin Glow A', description: 'First tie by id.', rarity: 'epic', published_at: '2026-12-09T08:00:00.000Z' });
+        await addDefinition(t, { id: id(19), kind: 'live.name_effect', name: 'Twin Glow B', description: 'Second tie by id.', rarity: 'epic', published_at: '2026-12-09T08:00:00.000Z' });
+        await addDefinition(t, { id: id(12), kind: 'live.particle', name: 'Long ' + 'A'.repeat(300), description: 'B'.repeat(700), rarity: 'uncommon', published_at: '2026-12-08T08:00:00.000Z' });
+        await addDefinition(t, { id: id(30), kind: 'network.badge', name: 'Workshop Star', description: 'A public workshop badge.', rarity: 'common',
+            issuer: `user:${alice.subject}`, credit_subject: alice.subject, credit_name: 'PRIVATE_CREDIT_MARKER', published_at: '2026-12-07T08:00:00.000Z' });
+
+        // Not public: draft, in review, retired, and published rows with no or malformed data.
+        await addDefinition(t, { id: id(40), kind: 'live.hat', name: 'DRAFT_MARKER', status: 'draft', published_at: null });
+        await addDefinition(t, { id: id(41), kind: 'live.hat', name: 'REVIEW_MARKER', status: 'in_review', published_at: '2026-12-12T00:00:00.000Z' });
+        await addDefinition(t, { id: id(42), kind: 'live.hat', name: 'RETIRED_MARKER', status: 'retired', published_at: '2026-12-12T00:00:00.000Z' });
+        await addDefinition(t, { id: 'bad-id', kind: 'live.hat', name: 'MALFORMED_ID_MARKER', published_at: '2026-12-13T00:00:00.000Z' });
+        await addDefinition(t, { id: id(43), kind: 'live.hat', name: 'MALFORMED_DATE_MARKER', published_at: 'not-a-date' });
+        await addDefinition(t, { id: id(44), kind: 'live.hat', name: '   <b> </b>\u0007 ', description: 'no title after cleaning', published_at: '2026-12-13T00:00:00.000Z' });
+        await addDefinition(t, { id: id(45), kind: 'live.hat', name: 'No published time', published_at: null });
+
+        // Private inventory state around the published items: none of these markers or rows may leak.
+        await t.ctx.s.db.exec(`INSERT INTO inventory_instances (id, definition_id, owner_subject, origin, state, attributes, acquired_at, updated_at)
+            VALUES ($1, $2, $3, 'granted', 'owned', $4, $5, $5)`,
+        [INST, id(10), alice.subject, JSON.stringify({ secret: 'PRIVATE_OWNERSHIP_MARKER' }), T0]);
+        await t.ctx.s.db.exec(`INSERT INTO inventory_grants (issuer, idempotency_key, instance_id, created_at) VALUES ('service:live', 'PRIVATE_GRANT_KEY_MARKER', $1, $2)`, [INST, T0]);
+        await t.ctx.s.db.exec(`INSERT INTO inventory_equipped (owner_subject, kind, slot, instance_id, updated_at) VALUES ($1, 'live.hat', 'hat', $2, $3)`, [alice.subject, INST, T0]);
+        await t.ctx.s.db.exec(`INSERT INTO inventory_ledger (at, action, owner_subject, instance_id, definition_id, actor, reason, detail)
+            VALUES ($1, 'granted', $2, $3, $4, 'service:live', 'PRIVATE_REASON_MARKER', $5)`,
+        [T0, alice.subject, INST, id(10), JSON.stringify({ note: 'PRIVATE_LEDGER_MARKER' })]);
+
+        await check('published public definitions only, newest first, cleaned and bounded, with canonical page URLs', async () => {
+            first = await t.get('/api/v1/feed/public');
+            assert.strictEqual(first.status, 200, first.text);
+            assert.strictEqual(first.headers.get('access-control-allow-origin'), '*');
+            assert.strictEqual(first.headers.get('cache-control'), 'public, max-age=60');
+            assert.match(first.headers.get('etag') || '', /^"[A-Za-z0-9_-]{27}"$/);
+            const body = first.json();
+            assert.strictEqual(body.site, 'inventory');
+            assert.strictEqual(body.site_name, 'Inventory');
+            assert.ok(Number.isFinite(Date.parse(body.generated_at)));
+            assert.deepStrictEqual(body.items.map((x) => x.id), EXPECTED, 'newest published_at DESC, id DESC');
+            for (const item of body.items) {
+                assert.deepStrictEqual(Object.keys(item).sort(), ['at', 'id', 'kind', 'text', 'title', 'type', 'url']);
+                assert.strictEqual(item.type, 'item');
+                assert.strictEqual(item.kind, 'update');
+                assert.match(item.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+                assert.strictEqual(item.url, `https://openvibe.my/inventory/${item.id}`, 'canonical openvibe.my/inventory page');
+                assert.ok(item.title.length > 0 && item.title.length <= 200, 'title bounded');
+                assert.ok(item.text.length > 0 && item.text.length <= 500, 'text bounded');
+                assert.ok(!/[<>]/.test(item.title + item.text), 'no markup brackets');
+                assert.ok(!/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(item.title + item.text), 'no control or bidi chars');
+            }
+            const byId = Object.fromEntries(body.items.map((x) => [x.id, x]));
+            assert.strictEqual(byId[id(11)].title, 'Neon Badge');
+            assert.ok(byId[id(11)].text.startsWith('Rare Chat tag: A shiny badge with glow'), byId[id(11)].text);
+            assert.ok(!/script|alert|onerror/i.test(byId[id(11)].text + byId[id(11)].title));
+            assert.strictEqual(byId[id(10)].title, 'Aurora Crown');
+            assert.strictEqual(byId[id(10)].text, 'Legendary Hat: A glowing crown for the night sky.');
+            assert.strictEqual(byId[id(12)].title.length, 200);
+            assert.ok(byId[id(12)].title.startsWith('Long A'));
+            assert.ok(byId[id(12)].text.startsWith('Uncommon Particle effect: B'));
+            assert.ok(byId[id(12)].text.length <= 500);
+            assert.strictEqual(byId[id(30)].title, 'Workshop Star');
+            assert.ok(byId[id(30)].text.includes('Common Badge') && byId[id(30)].text.includes('A public workshop badge.'));
+            for (const marker of PRIVATE) assert.ok(!first.text.includes(marker), `${marker} must not leak`);
+            // Every item URL is a real canonical page (and anonymous GET of the feed needed no token).
+            for (const item of body.items) {
+                const path = new URL(item.url).pathname;
+                const page = await t.get(path);
+                assert.strictEqual(page.status, 200, `${path}: canonical page`);
+                assert.ok(page.text.includes(`rel="canonical" href="${item.url}"`), `${path}: canonical link`);
+            }
+        });
+
+        await check('limit is respected and clamped to 1..100', async () => {
+            const two = await t.get('/api/v1/feed/public?limit=2');
+            assert.strictEqual(two.status, 200);
+            assert.deepStrictEqual(two.json().items.map((x) => x.id), EXPECTED.slice(0, 2));
+            const zero = await t.get('/api/v1/feed/public?limit=0');
+            assert.strictEqual(zero.status, 200);
+            assert.deepStrictEqual(zero.json().items.map((x) => x.id), EXPECTED.slice(0, 1));
+            const big = await t.get('/api/v1/feed/public?limit=1000');
+            assert.strictEqual(big.status, 200);
+            assert.deepStrictEqual(big.json().items.map((x) => x.id), EXPECTED);
+            const junk = await t.get('/api/v1/feed/public?limit=abc');
+            assert.strictEqual(junk.status, 200);
+            assert.deepStrictEqual(junk.json().items.map((x) => x.id), EXPECTED);
+        });
+
+        await check('ETag answers 304, and an empty store returns an empty list', async () => {
+            const etag = first.headers.get('etag');
+            const cached = await t.get('/api/v1/feed/public', { headers: { 'if-none-match': etag } });
+            assert.strictEqual(cached.status, 304);
+            assert.strictEqual(cached.text, '');
+            assert.strictEqual(cached.headers.get('etag'), etag);
+            assert.strictEqual(cached.headers.get('cache-control'), 'public, max-age=60');
+            assert.strictEqual(cached.headers.get('access-control-allow-origin'), '*');
+            for (const table of ['inventory_equipped', 'inventory_grants', 'inventory_instances', 'inventory_definition_aliases', 'inventory_definitions']) {
+                await t.ctx.s.db.exec(`DELETE FROM ${table}`);
+            }
+            const empty = await t.get('/api/v1/feed/public');
+            assert.strictEqual(empty.status, 200);
+            const body = empty.json();
+            assert.strictEqual(body.site, 'inventory');
+            assert.strictEqual(body.site_name, 'Inventory');
+            assert.deepStrictEqual(body.items, []);
+            assert.ok(empty.headers.get('etag'));
+            assert.ok(Number.isFinite(Date.parse(body.generated_at)));
+        });
+
+        await check('a database failure answers 503 feed.unavailable, uncached and CORS-readable', async () => {
+            const original = t.ctx.s.db.many;
+            t.ctx.s.db.many = async () => { throw new Error('database unavailable for test'); };
+            try {
+                const r = await t.get('/api/v1/feed/public');
+                assert.strictEqual(r.status, 503, r.text);
+                assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
+                assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+                assert.match(r.headers.get('content-type') || '', /application\/json/);
+                assert.deepStrictEqual(r.json().code, 'feed.unavailable');
+            } finally {
+                t.ctx.s.db.many = original;
+            }
+            assert.strictEqual((await t.get('/api/v1/feed/public')).status, 200, 'restored after the failure');
+        });
+    } finally {
+        await t.close();
+    }
+    done();
+})();

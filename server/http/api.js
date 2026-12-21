@@ -4,6 +4,7 @@
  * /api/v1 — OpenVibe.Inventory's API (ADR-054; the capabilities are openvibe-contracts manifests/capabilities/inventory.*).
  *
  *   GET  /ping                                   public            liveness
+ *   GET  /feed/public?limit=1..100               public            newest published item definitions as feed.item@1
  *   GET  /kinds, /kinds/:id                      inventory.item.read      the kinds (inventory.kind@1)
  *   GET  /definitions?kind=&issuer=              inventory.item.read      published definitions (inventory.definition@1)
  *   GET  /definitions/:id                        inventory.item.read      one definition (any status, for its issuer)
@@ -22,13 +23,19 @@
  */
 const express = require('express');
 const { http } = require('openvibe-contracts');
+const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
 const { asyncRouter } = require('./router');
 const { InventoryError, SUBJECT_RE } = require('../inventory/store');
+const { createInventoryFeed } = require('../feed-source');
 
 function createApi(ctx) {
     const { config, principal, limits, inv } = ctx;
     const r = asyncRouter();
     const read = principal.requireRead('inventory.item.read');
+
+    // Public site feed (plan 10c): anonymous, before the JSON parser, no-store default and principal middleware, so
+    // openvibe-shared/feed-source's CORS, cache, ETag/304 and 503 answers stand. This router is mounted at /api/v1.
+    r.get(FEED_PATH.replace(/^\/api\/v1/, ''), createFeedSource({ ...createInventoryFeed({ config, db: ctx.s.db }), log: ctx.log }));
 
     r.use(express.json({ limit: '64kb' }));
     r.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
