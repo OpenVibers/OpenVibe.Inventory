@@ -28,12 +28,18 @@ function payload(marker, rows = 1) {
 function probe(dir, name, body, fd = 1, failure = '') {
     fs.writeFileSync(path.join(dir, `probe-${name}.test.js`), `
         'use strict';
-        const { writeSync } = require('node:fs');
-        const b = Buffer.from(${JSON.stringify(body)});
-        let n = 0;
-        while (n < b.length) n += writeSync(${fd}, b, n, b.length - n);
-        ${failure ? (fd === 2 ? `throw new Error(${JSON.stringify(failure)});`
-            : `writeSync(1, new Error(${JSON.stringify(failure)}).stack + '\\n'); process.exitCode = 1;`) : ''}
+        const stream = ${fd} === 2 ? process.stderr : process.stdout;
+        // Await each write: a nonblocking pipe may accept only a prefix while its reader is paused.
+        const write = (chunk) => new Promise((resolve, reject) => {
+            stream.write(chunk, (err) => err ? reject(err) : resolve());
+        });
+        (async () => {
+            const bytes = Buffer.from(${JSON.stringify(body)});
+            for (let offset = 0; offset < bytes.length; offset += 16 * 1024) {
+                await write(bytes.subarray(offset, offset + 16 * 1024));
+            }
+            ${failure ? 'await write(new Error(' + JSON.stringify(failure) + ').stack + String.fromCharCode(10)); process.exitCode = 1;' : ''}
+        })().catch((err) => { console.error(err); process.exitCode = 1; });
     `);
 }
 
