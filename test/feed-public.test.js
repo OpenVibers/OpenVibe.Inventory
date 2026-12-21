@@ -228,7 +228,7 @@ function callFeed(feed, { limit = 50, inm = null } = {}) {
             tag = r.headers.get('etag');
             assert.strictEqual((await t.get('/api/v1/feed/public?limit=1', { headers: { 'if-none-match': tag } })).status, 304);
 
-            // A wider page serves B in items and clears its restoration; narrowing keeps B as still-published history.
+            // A wider read lists B in items without an acknowledgement; narrowing still reconciles B.
             r = await t.get('/api/v1/feed/public?limit=50');
             body = r.json();
             assert.deepStrictEqual(body.items.map((x) => x.id), [d, b]);
@@ -238,7 +238,7 @@ function callFeed(feed, { limit = 50, inm = null } = {}) {
             body = r.json();
             assert.deepStrictEqual(body.items.map((x) => x.id), [d]);
             assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), [a, c].sort(), 'still-published history outside the page is never withdrawn');
-            assert.deepStrictEqual(body.restored, [], 'already reconciled live history is not re-announced');
+            assert.deepStrictEqual(body.restored.map((x) => x.id), [b], 'a wide read cannot consume an off-page restoration');
         });
 
         await check('one authoritative eligibility view covers new and tracked rows and preserves tied and aged history', async () => {
@@ -325,7 +325,7 @@ function callFeed(feed, { limit = 50, inm = null } = {}) {
                 assert.deepStrictEqual(r.json().items.map((x) => x.id), defs.slice(4, 54).reverse().map((x) => x.id), `${label}: top 50 remain`);
 
                 // Both are live again. The 100-item reader serves the outside row in its page but must not consume the
-                // restoration receipt that Network's 50-item poll needs. The inside row is served and cleared.
+                // restoration receipt that Network's 50-item poll needs. Both in-page and off-page receipts stay durable.
                 await t.ctx.s.db.exec(`UPDATE inventory_definitions SET status = 'published' WHERE id = ANY(ARRAY['${inside.id}', '${outside.id}'])`);
                 r = await callFeed(feed, { limit: 100 });
                 assert.strictEqual(r.status, 200, r.text);
@@ -336,7 +336,7 @@ function callFeed(feed, { limit = 50, inm = null } = {}) {
                 const outsideReceipt = await t.ctx.s.db.maybe('SELECT withdrawn FROM inventory_feed_publications WHERE source_id = $1', [outside.id]);
                 const insideReceipt = await t.ctx.s.db.maybe('SELECT withdrawn FROM inventory_feed_publications WHERE source_id = $1', [inside.id]);
                 assert.strictEqual(outsideReceipt.withdrawn, true, `${label}: wide reader keeps the outside restoration receipt`);
-                assert.strictEqual(insideReceipt.withdrawn, false, `${label}: wide reader clears the inside row inside Network's first 50`);
+                assert.strictEqual(insideReceipt.withdrawn, true, `${label}: serving an in-window restoration cannot acknowledge it`);
 
                 // Network's 50-item poll gets the inside row in items and the outside row in restored at its original clock.
                 r = await callFeed(feed, { limit: 50 });
@@ -356,6 +356,64 @@ function callFeed(feed, { limit = 50, inm = null } = {}) {
                 r = await callFeed(feed, { limit: 1 });
                 assert.strictEqual(r.status, 200, r.text);
                 assert.deepStrictEqual(r.json().restored.map((x) => x.id), [outside.id], `${label}: a narrower reader also sees the outside restoration`);
+            }
+        });
+
+        await check('independent 50/100 reads cannot consume a restoration later needed below rank 50', async () => {
+            const db = t.ctx.s.db;
+            const bases = [
+                ['hub', 'https://openvibe.my/inventory', '/'],
+                ['standalone', 'https://inventory.openvibe.network', '/items/'],
+            ];
+            const clock = '2026-12-04T10:00:00.000Z';
+            const batch = (ids) => db.exec(`INSERT INTO inventory_definitions
+                (id, kind, name, art, rarity, attributes, issuer, status, created_at, updated_at, published_at)
+                SELECT def_id, 'live.hat', 'Public hat', '{"emoji":"o"}', 'common', '{}', 'service:live',
+                    'published', $2, $2, $2 FROM unnest($1::text[]) def_id`, [ids, clock]);
+            const active = (r) => r.items.concat(r.restored);
+            for (const [label, baseUrl, prefix] of bases) {
+                const feed = createInventoryFeed({ config: { baseUrl }, db });
+                for (const rank of [49, 50, 51]) for (const limits of [[100, 50], [50, 100]]) {
+                    const what = `${label} rank ${rank}, ${limits[0]} reader first`;
+                    await db.exec('DELETE FROM inventory_feed_publications');
+                    await db.exec('DELETE FROM inventory_definitions');
+                    await batch(Array.from({ length: 55 }, (_, i) => id(i + 1)));
+                    const key = id(56 - Math.min(rank, 50));
+                    const nearby = id(56 - Math.min(rank, 50) - 1);
+                    assert.equal((await callFeed(feed, { limit: 100 })).status, 200);
+                    await db.exec("UPDATE inventory_definitions SET status = 'retired' WHERE id = $1", [key]);
+                    const retired = await callFeed(feed);
+                    assert.deepStrictEqual(retired.json().withdrawn, [{ id: key, type: 'item' }], `${what}: retired`);
+                    if (rank === 51) await batch([id(56)]);
+                    await db.exec("UPDATE inventory_definitions SET status = 'published' WHERE id = $1", [key]);
+
+                    // Neither an independent reader nor a consumer whose write later fails has acknowledged the card.
+                    for (const limit of limits) {
+                        const r = await callFeed(feed, { limit });
+                        assert.equal(r.status, 200);
+                        const body = r.json();
+                        assert.equal(body.items.findIndex((x) => x.id === key) + 1, rank <= limit ? rank : 0, what);
+                        assert.deepStrictEqual(active(body).filter((x) => x.id === key).map((x) => x.at), [clock], what);
+                    }
+                    if (rank < 51) await batch(Array.from({ length: 51 - rank }, (_, i) => id(56 + i)));
+
+                    const received = await callFeed(feed, { inm: retired.headers.etag });
+                    assert.equal(received.status, 200, what);
+                    const body = received.json();
+                    assert.ok(!body.items.some((x) => x.id === key), `${what}: the restored row has moved beyond the page`);
+                    assert.deepStrictEqual(body.restored.map((x) => [x.id, x.at, x.url]),
+                        [[key, clock, baseUrl + prefix + key]], `${what}: an off-page restoration survives earlier reads`);
+                    assert.ok(!body.withdrawn.some((x) => x.id === nearby), `${what}: ordinary aged history remains public`);
+                    const retry = await callFeed(feed);
+                    assert.deepStrictEqual(retry.json().restored, body.restored, `${what}: an unconditional failed-write retry can reconcile`);
+                    assert.equal((await callFeed(feed, { inm: received.headers.etag })).status, 304, `${what}: unchanged after commit`);
+
+                    await db.exec("UPDATE inventory_definitions SET status = 'retired' WHERE id = $1", [key]);
+                    const withdrawnAgain = await callFeed(feed, { inm: received.headers.etag });
+                    assert.equal(withdrawnAgain.status, 200, what);
+                    assert.deepStrictEqual(withdrawnAgain.json().withdrawn, [{ id: key, type: 'item' }], what);
+                    assert.deepStrictEqual(withdrawnAgain.json().restored, [], `${what}: another retirement wins over restoration`);
+                }
             }
         });
 

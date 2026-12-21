@@ -12,8 +12,9 @@
  * tracked definition that is no longer public (retired, deleted, malformed or missing its publication time), including
  * the oldest/newest edge, the last item, an empty feed, rows below the page limit and ETag/304 refreshes. A still-live
  * definition outside the page is active history and is never withdrawn. A previously withdrawn definition that becomes
- * public again outside the page is returned in `restored` at its original publication timestamp; withdrawal always
- * wins over items/restored before serialization and the ETag.
+ * public again outside the page is returned in `restored` at its original publication timestamp. A read is not
+ * an acknowledgement: Network can lose the response or roll back its write. Keep withdrawal history even when the
+ * item fits this page, so a later page can still reconcile it. Withdrawal wins before serialization and the ETag.
  */
 const crypto = require('crypto');
 const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
@@ -45,10 +46,6 @@ const MARK_WITHDRAWN_SQL = `UPDATE inventory_feed_publications SET withdrawn = t
     WHERE source_id = ANY($1::text[]) AND withdrawn = false`;
 const INSERT_PUBLICATIONS_SQL = `INSERT INTO inventory_feed_publications (source_id)
     SELECT * FROM unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`;
-// Only Network's first 50 items clear a restoration receipt: a wider reader must not consume a restoration that
-// sits below that page before Network's 50-item poll can see it.
-const CLEAR_WITHDRAWN_SQL = `UPDATE inventory_feed_publications SET withdrawn = false
-    WHERE source_id = ANY($1::text[]) AND withdrawn = true`;
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/g;
 
@@ -160,7 +157,7 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
                 if (!eligibleById.has(id)) {
                     withdrawn.push({ id, type: TYPE });
                 } else if (!itemIds.has(id) && tr.withdrawn === true) {
-                    // A previously withdrawn row is public again outside this page: reconcile it at its original clock.
+                    // The item is not in this response's page; replay it at its first publication clock.
                     restored.push(eligibleById.get(id).item);
                 }
             }
@@ -191,10 +188,7 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
                 await db.exec(MARK_WITHDRAWN_SQL, [withdrawn.map((w) => w.id)]);
             }
             if (items.length) {
-                const ids = items.map((it) => it.id);
-                await db.exec(INSERT_PUBLICATIONS_SQL, [ids]);
-                const canonical = ids.slice(0, DEFAULT_LIMIT);
-                await db.exec(CLEAR_WITHDRAWN_SQL, [canonical]);
+                await db.exec(INSERT_PUBLICATIONS_SQL, [items.map((it) => it.id)]);
             }
             return { items, withdrawn, restored: restoredItems };
         });
