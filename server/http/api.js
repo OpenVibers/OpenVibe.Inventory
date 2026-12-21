@@ -23,7 +23,7 @@
  */
 const express = require('express');
 const { http } = require('openvibe-contracts');
-const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+const { FEED_PATH } = require('openvibe-shared/feed-source');
 const { asyncRouter } = require('./router');
 const { InventoryError, SUBJECT_RE } = require('../inventory/store');
 const { createInventoryFeed } = require('../feed-source');
@@ -33,9 +33,10 @@ function createApi(ctx) {
     const r = asyncRouter();
     const read = principal.requireRead('inventory.item.read');
 
-    // Public site feed (plan 10c): anonymous, before the JSON parser, no-store default and principal middleware, so
-    // openvibe-shared/feed-source's CORS, cache, ETag/304 and 503 answers stand. This router is mounted at /api/v1.
-    r.get(FEED_PATH.replace(/^\/api\/v1/, ''), createFeedSource({ ...createInventoryFeed({ config, db: ctx.s.db }), log: ctx.log }));
+    // Public site feed (plan 10c): anonymous, before the JSON parser, no-store default and principal middleware. Its
+    // own handler carries explicit durable withdrawals/restoration, CORS, cache, ETag/304 and 503 answers. Mounted at /api/v1.
+    const feed = createInventoryFeed({ config, db: ctx.s.db, log: ctx.log, now: typeof ctx.s.now === 'function' ? ctx.s.now : () => Date.now() });
+    r.get(FEED_PATH.replace(/^\/api\/v1/, ''), feed.handler);
 
     r.use(express.json({ limit: '64kb' }));
     r.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });

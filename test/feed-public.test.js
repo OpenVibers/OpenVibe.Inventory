@@ -140,8 +140,83 @@ async function addDefinition(t, d) {
             assert.strictEqual(body.site, 'inventory');
             assert.strictEqual(body.site_name, 'Inventory');
             assert.deepStrictEqual(body.items, []);
+            assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), EXPECTED.slice().sort(), 'deleting the store explicitly withdraws every tracked item');
+            assert.deepStrictEqual(body.restored, []);
+            assert.notStrictEqual(empty.headers.get('etag'), etag, 'retiring items changes the ETag before any 304');
             assert.ok(empty.headers.get('etag'));
             assert.ok(Number.isFinite(Date.parse(body.generated_at)));
+            const empty304 = await t.get('/api/v1/feed/public', { headers: { 'if-none-match': empty.headers.get('etag') } });
+            assert.strictEqual(empty304.status, 304, 'the fully reconciled withdrawal response is stable behind 304');
+            assert.strictEqual(empty304.headers.get('etag'), empty.headers.get('etag'));
+        });
+
+        await check('durable withdrawals cover oldest, last, below-page, empty and aged history; restoration and 304', async () => {
+            await t.ctx.s.db.exec('DELETE FROM inventory_feed_publications');
+            await t.ctx.s.db.exec('DELETE FROM inventory_definitions');
+            const d = id(54), c = id(53), b = id(52), a = id(51);
+            const defs = [
+                { id: a, kind: 'live.hat', name: 'A oldest', published_at: '2026-12-01T00:00:00.000Z' },
+                { id: b, kind: 'live.hat', name: 'B middle', published_at: '2026-12-02T00:00:00.000Z' },
+                { id: c, kind: 'live.hat', name: 'C newer', published_at: '2026-12-03T00:00:00.000Z' },
+                { id: d, kind: 'live.hat', name: 'D newest', published_at: '2026-12-04T00:00:00.000Z' },
+            ];
+            for (const def of defs) await addDefinition(t, def);
+            let r = await t.get('/api/v1/feed/public');
+            assert.strictEqual(r.status, 200, r.text);
+            let body = r.json();
+            assert.deepStrictEqual(body.items.map((x) => x.id), [d, c, b, a]);
+            assert.deepStrictEqual(body.withdrawn, []);
+            assert.deepStrictEqual(body.restored, []);
+            let tag = r.headers.get('etag');
+
+            // Retire the oldest item while a narrow page does not list it: the ETag changes and the withdrawal is sent.
+            await t.ctx.s.db.exec(`UPDATE inventory_definitions SET status = 'retired' WHERE id = '${a}'`);
+            r = await t.get('/api/v1/feed/public?limit=2', { headers: { 'if-none-match': tag } });
+            assert.strictEqual(r.status, 200, 'retiring a below-page item is not hidden behind 304');
+            body = r.json();
+            assert.deepStrictEqual(body.items.map((x) => x.id), [d, c]);
+            assert.deepStrictEqual(body.withdrawn, [{ id: a, type: 'item' }]);
+            assert.deepStrictEqual(body.restored, []);
+            assert.notStrictEqual(r.headers.get('etag'), tag);
+            tag = r.headers.get('etag');
+            const stable = await t.get('/api/v1/feed/public?limit=2', { headers: { 'if-none-match': tag } });
+            assert.strictEqual(stable.status, 304, 'durable withdrawal response answers 304 only after tracking');
+            assert.ok(!r.text.includes('A oldest'), 'withdrawn rows leak no text');
+
+            // Retire the newest/last and every survivor: the empty response carries all withdrawals.
+            for (const gone of [d, b, c]) await t.ctx.s.db.exec(`UPDATE inventory_definitions SET status = 'retired' WHERE id = '${gone}'`);
+            r = await t.get('/api/v1/feed/public?limit=2', { headers: { 'if-none-match': tag } });
+            assert.strictEqual(r.status, 200, r.text);
+            body = r.json();
+            assert.deepStrictEqual(body.items, []);
+            assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), [a, b, c, d].sort(), 'last/empty retirement withdraws every tracked row');
+            assert.deepStrictEqual(body.restored, []);
+            for (const name of ['A oldest', 'B middle', 'C newer', 'D newest']) assert.ok(!r.text.includes(name));
+            tag = r.headers.get('etag');
+
+            // Restore D and B: with limit=1 D is served in items, B is live history outside the page and restored explicitly.
+            await t.ctx.s.db.exec(`UPDATE inventory_definitions SET status = 'published' WHERE id = ANY(ARRAY['${d}', '${b}'])`);
+            r = await t.get('/api/v1/feed/public?limit=1', { headers: { 'if-none-match': tag } });
+            assert.strictEqual(r.status, 200, r.text);
+            body = r.json();
+            assert.deepStrictEqual(body.items.map((x) => x.id), [d]);
+            assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), [a, c].sort());
+            assert.deepStrictEqual(body.restored.map((x) => x.id), [b], 'restored live row outside the page arrives with its original clock');
+            assert.strictEqual(body.restored[0].at, '2026-12-02T00:00:00.000Z');
+            tag = r.headers.get('etag');
+            assert.strictEqual((await t.get('/api/v1/feed/public?limit=1', { headers: { 'if-none-match': tag } })).status, 304);
+
+            // A wider page serves B in items and clears its restoration; narrowing keeps B as still-published history.
+            r = await t.get('/api/v1/feed/public?limit=50');
+            body = r.json();
+            assert.deepStrictEqual(body.items.map((x) => x.id), [d, b]);
+            assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), [a, c].sort());
+            assert.deepStrictEqual(body.restored, []);
+            r = await t.get('/api/v1/feed/public?limit=1');
+            body = r.json();
+            assert.deepStrictEqual(body.items.map((x) => x.id), [d]);
+            assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), [a, c].sort(), 'still-published history outside the page is never withdrawn');
+            assert.deepStrictEqual(body.restored, [], 'already reconciled live history is not re-announced');
         });
 
         await check('a database failure answers 503 feed.unavailable, uncached and CORS-readable', async () => {
