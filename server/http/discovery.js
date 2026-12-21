@@ -92,6 +92,16 @@ function createDiscoveryRoutes(ctx) {
             + seo.robotsTxt({ sitemaps: [abs('/sitemap.xml')], disallow: DISALLOW.map(urls(config).path) }));
     });
 
+    const commandLine = () => `## Command line
+
+Public Inventory JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${abs('/openapi.json')}" | jq '.paths | keys | length'
+curl -fsS "${abs('/api/v1/feed/public?limit=5')}" | jq '.items | length'
+curl -fsS "${abs('/items.md')}" | head -20
+\`\`\`
+`;
     r.get('/llms.txt', async (_req, res) => {
         const { kinds, defs, byKind } = await catalog(inv);
         res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsTxt({
@@ -131,7 +141,7 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'OpenVibe.Network', url: 'https://openvibe.network', note: 'accounts, apps and grants' },
                 { title: 'OpenVibe.Services', url: 'https://openvibe.services', note: 'apps, keys and capability grants' },
             ],
-        }));
+        }).replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`));
     });
 
     r.get('/llms-full.txt', async (_req, res) => {
