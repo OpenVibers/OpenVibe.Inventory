@@ -8,11 +8,32 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 const { boot, check, done } = require('./helpers/boot');
 
 const STATUS_UPDATED = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'STATUS.json'), 'utf8')).updated;
 // llms.txt names the public machine endpoints on purpose, so only sign-in and the API are private there.
 const PRIVATE = ['/auth/', '/api/'];
+
+function recipesFor(llms, base) {
+    const block = /## Command line[\s\S]*?```sh\n([\s\S]*?)```/.exec(llms);
+    assert.ok(block, 'llms.txt has a fenced Command line shell block');
+    const commands = block[1].split('\n').map((line) => line.trim()).filter((line) => line.startsWith('curl '));
+    assert.strictEqual(commands.length, 3, 'three curl recipes');
+    return commands.map((command) => command.replaceAll('https://inventory.openvibe.network', base));
+}
+async function runRecipe(command) {
+    const targets = String(command).match(/https?:\/\/[^\s"'<>|;)]+/g) || [];
+    assert.ok(targets.length, 'recipe has a URL target');
+    for (const target of targets) {
+        const u = new URL(target);
+        assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname), `recipes run against the loopback test server only: ${target}`);
+    }
+    const { stdout } = await execFileAsync('sh', ['-c', command], { encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL' });
+    return stdout;
+}
 
 (async () => {
     const t = await boot();
@@ -82,6 +103,24 @@ const PRIVATE = ['/auth/', '/api/'];
             assert.ok(r.text.includes('https://inventory.openvibe.network/items.md?kind=live.hat'), 'no kind link');
             assert.ok(r.text.includes('GET /api/v1/kinds'), 'the API section is missing');
             for (const p of ['/auth/']) assert.ok(!r.text.includes(`https://inventory.openvibe.network${p}`), `private path in llms.txt: ${p}`);
+
+            assert.ok(r.text.includes('## Command line'), 'llms.txt has a Command line section');
+            assert.ok(r.text.includes(`curl -fsS "https://inventory.openvibe.network/openapi.json" | jq '.paths | keys | length'`));
+            assert.ok(r.text.includes(`curl -fsS "https://inventory.openvibe.network/api/v1/feed/public?limit=5" | jq '.items | length'`));
+            assert.ok(r.text.includes(`curl -fsS "https://inventory.openvibe.network/items.md" | head -20`));
+            assert.ok(r.text.indexOf('## Command line') < r.text.indexOf('## Optional'), 'command line comes before Optional');
+
+            const [openapiCmd, feedCmd, itemsCmd] = recipesFor(r.text, t.base);
+            const openapiOut = await runRecipe(openapiCmd);
+            assert.match(openapiOut.trim(), /^\d+$/, 'OpenAPI recipe prints a numeric path count');
+            assert.ok(Number(openapiOut.trim()) > 0, 'OpenAPI document lists paths');
+            const feedOut = await runRecipe(feedCmd);
+            assert.match(feedOut.trim(), /^\d+$/, 'feed recipe prints a numeric item count');
+            const feed = await t.get('/api/v1/feed/public?limit=5');
+            assert.strictEqual(Number(feedOut.trim()), feed.json().items.length, 'feed recipe matches the public feed item count');
+            const itemsOut = await runRecipe(itemsCmd);
+            assert.ok(itemsOut.replace(/\n$/, '').split('\n').length <= 20, 'items Markdown recipe pipes through head');
+            assert.match(itemsOut, /^---\n[\s\S]*title:/, 'items recipe returns the Markdown twin, not HTML');
         });
 
         await check('llms-full.txt: 200 text/plain, the site title, and every page the sitemap lists', async () => {
