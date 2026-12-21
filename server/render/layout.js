@@ -10,6 +10,7 @@
  */
 const crypto = require('crypto');
 const { urls } = require('../urls');
+const { DESCRIPTION } = require('../home-summary');
 const ovServe = require('openvibe-shared/serve');
 const fs = require('fs');
 const path = require('path');
@@ -111,7 +112,7 @@ function renderPage(o) {
         title: o.title || `${SITE_NAME}: ${TAGLINE}`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || `${SITE_NAME} — ${TAGLINE}`,
+        description: o.description || DESCRIPTION,
         canonical,
         robots: o.index ? 'index, follow' : 'noindex, nofollow',
         // A page with a Markdown twin (o.agent) advertises it in the head and the Link header; the twin itself

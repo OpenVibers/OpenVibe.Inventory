@@ -16,7 +16,7 @@ const cache = require('openvibe-shared/cache-policy');
 const { asyncRouter } = require('./router');
 
 const SITE_NAME = 'OpenVibe.Inventory';
-const DESCRIPTION = 'OpenVibe.Inventory — Your items, on every OpenVibe site.';
+const { DESCRIPTION } = require('../home-summary');
 const { urls } = require('../urls');
 const DISALLOW = ['/auth/', '/api/'];
 // The two routes that need a subject point at the API reference, not at a URL that answers 400.
@@ -24,7 +24,7 @@ const API_DOC = 'https://github.com/OpenVibers/OpenVibe.Inventory#api-apiv1-prob
 const RARITY_LABEL = { common: 'Common', uncommon: 'Uncommon', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
 
 const PAGE_TEXT = {
-    '/': ['OpenVibe.Inventory home', 'OpenVibe.Inventory: Your items, on every OpenVibe site.'],
+    '/': ['OpenVibe.Inventory home', DESCRIPTION],
     '/updates': ['What shipped on OpenVibe.Inventory', 'This site\'s update log, from the network changelog feed.'],
     '/items': ['Every item', 'Every published item on OpenVibe.Inventory, by kind, with its rarity.'],
     '/workshop': ['The Workshop', 'Badges made by people in the community, reviewed by staff before anyone sees them, given free by their makers.'],
@@ -100,7 +100,7 @@ function createDiscoveryRoutes(ctx) {
             // ?kind= filter twin is the same query with .md). /api/ paths and other sites' links keep their URL.
             markdown: true,
             base: site,
-            summary: 'OpenVibe.Inventory: Your items, on every OpenVibe site.',
+            summary: DESCRIPTION,
             details: 'One inventory for an OpenVibe account: items earned or given by sites, games and apps, worn in chat, on '
                 + 'stream overlays and on your profile. Nothing here is sold, bought, traded or converted. '
                 + 'Every page is server-rendered and readable without JavaScript.',
