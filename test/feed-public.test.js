@@ -7,6 +7,7 @@
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
+const { createInventoryFeed } = require('../server/feed-source');
 
 const id = (n) => `itd_${String(n).padStart(26, '0')}`;
 const INST = `inv_${String(1).padStart(26, '0')}`;
@@ -20,6 +21,27 @@ async function addDefinition(t, d) {
         d.rarity || 'common', JSON.stringify(d.attributes || {}), d.issuer || 'service:live', d.status || 'published',
         d.created_at || T0, d.updated_at || T0, d.published_at === undefined ? null : d.published_at,
         d.credit_subject || null, d.credit_name || null]);
+}
+
+
+/** Call a createInventoryFeed handler with a minimal req/res so both hub and standalone bases can be checked. */
+function callFeed(feed, { limit = 50, inm = null } = {}) {
+    const headers = {};
+    let status = 200;
+    let text = '';
+    const res = {
+        set(obj) { for (const [k, v] of Object.entries(obj)) headers[k.toLowerCase()] = v; return res; },
+        status(code) { status = code; return res; },
+        send(body) { text = String(body); return res; },
+        end() { return res; },
+    };
+    const req = {
+        query: { limit: String(limit) },
+        get(name) { return String(name || '').toLowerCase() === 'if-none-match' ? (inm || undefined) : undefined; },
+    };
+    return Promise.resolve(feed.handler(req, res)).then(() => ({
+        status, headers, text, json() { return JSON.parse(text); },
+    }));
 }
 
 (async () => {
@@ -217,6 +239,124 @@ async function addDefinition(t, d) {
             assert.deepStrictEqual(body.items.map((x) => x.id), [d]);
             assert.deepStrictEqual(body.withdrawn.map((x) => x.id).sort(), [a, c].sort(), 'still-published history outside the page is never withdrawn');
             assert.deepStrictEqual(body.restored, [], 'already reconciled live history is not re-announced');
+        });
+
+        await check('one authoritative eligibility view covers new and tracked rows and preserves tied and aged history', async () => {
+            await t.ctx.s.db.exec('DELETE FROM inventory_feed_publications');
+            await t.ctx.s.db.exec('DELETE FROM inventory_definitions');
+            const target = id(70), tiedB = id(72), tiedA = id(71), aged = id(73), fresh = id(75);
+            const defs = [
+                { id: aged, kind: 'live.hat', name: 'Aged history', published_at: '2026-12-01T00:00:00.000Z' },
+                { id: tiedA, kind: 'live.hat', name: 'Tied A', published_at: '2026-12-03T00:00:00.000Z' },
+                { id: tiedB, kind: 'live.hat', name: 'Tied B', published_at: '2026-12-03T00:00:00.000Z' },
+                { id: target, kind: 'live.hat', name: 'Tracked race', published_at: '2026-12-04T00:00:00.000Z' },
+            ];
+            for (const def of defs) await addDefinition(t, def);
+            let r = await t.get('/api/v1/feed/public?limit=50');
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((x) => x.id), [target, tiedB, tiedA, aged], 'initial page tracks every row');
+
+            const db = t.ctx.s.db;
+            const many = db.many;
+            let retireAfterSnapshot = null;
+            db.many = async function (sql, params) {
+                const rows = await many.call(this, sql, params);
+                if (retireAfterSnapshot && typeof sql === 'string' && sql.includes('ORDER BY d.published_at DESC, d.id DESC LIMIT $1')) {
+                    const retire = retireAfterSnapshot;
+                    retireAfterSnapshot = null;
+                    await db.exec("UPDATE inventory_definitions SET status = 'retired' WHERE id = $1", [retire]);
+                }
+                return rows;
+            };
+            try {
+                // A new untracked row retired after the page snapshot must not be emitted by that earlier snapshot.
+                await addDefinition(t, { id: fresh, kind: 'live.hat', name: 'Fresh race', published_at: '2026-12-05T00:00:00.000Z' });
+                retireAfterSnapshot = fresh;
+                r = await t.get('/api/v1/feed/public?limit=2');
+                assert.strictEqual(r.status, 200, r.text);
+                let body = r.json();
+                assert.deepStrictEqual(body.items.map((x) => x.id), [target, tiedB], 'new row retired during the read is omitted and the next newest row fills the page');
+                assert.deepStrictEqual(body.withdrawn, [], 'an untracked row never served needs no withdrawal');
+                assert.ok(!r.text.includes('Fresh race'));
+
+                // A tracked row retired after the page snapshot must be withdrawn, not kept by the earlier snapshot.
+                retireAfterSnapshot = target;
+                r = await t.get('/api/v1/feed/public?limit=2');
+                assert.strictEqual(r.status, 200, r.text);
+                body = r.json();
+                assert.deepStrictEqual(body.items.map((x) => x.id), [tiedB, tiedA], 'retired tracked row leaves and tied eligibility fills the page in order');
+                assert.deepStrictEqual(body.withdrawn, [{ id: target, type: 'item' }], 'retired tracked row is explicitly withdrawn');
+                assert.deepStrictEqual(body.restored, [], 'aged active history is not re-announced as restored');
+                assert.ok(!r.text.includes('Tracked race'));
+            } finally {
+                db.many = many;
+            }
+            r = await t.get('/api/v1/feed/public?limit=50');
+            const after = r.json();
+            assert.deepStrictEqual(after.items.map((x) => x.id), [tiedB, tiedA, aged], 'eligible tied and aged history stays listed');
+            assert.deepStrictEqual(after.withdrawn, [{ id: target, type: 'item' }], 'only the ineligible tracked row is withdrawn');
+        });
+
+        await check('restorations stay durable across 100/50 reader orders with original clocks on hub and standalone', async () => {
+            const bases = [
+                ['hub', 'https://openvibe.my/inventory', (itemId) => `https://openvibe.my/inventory/${itemId}`],
+                ['standalone', 'https://inventory.openvibe.network', (itemId) => `https://inventory.openvibe.network/items/${itemId}`],
+            ];
+            for (const [label, baseUrl, cardUrl] of bases) {
+                await t.ctx.s.db.exec('DELETE FROM inventory_feed_publications');
+                await t.ctx.s.db.exec('DELETE FROM inventory_definitions');
+                const defs = [];
+                for (let n = 1; n <= 55; n++) {
+                    defs.push({ id: id(n), kind: 'live.hat', name: `Item ${n}`, published_at: new Date(Date.parse('2026-11-01T00:00:00.000Z') + n * 3600000).toISOString() });
+                }
+                for (const def of defs) await addDefinition(t, def);
+                const inside = defs[54], outside = defs[0];
+                const feed = createInventoryFeed({ config: { baseUrl }, db: t.ctx.s.db, log: { warn() {} }, now: () => Date.parse('2026-12-21T09:00:00.000Z') });
+
+                // Track all 55 rows with a wide first read, then retire one inside the first 50 and one outside it.
+                let r = await callFeed(feed, { limit: 100 });
+                assert.strictEqual(r.status, 200, r.text);
+                assert.strictEqual(r.json().items.length, 55);
+                assert.strictEqual(r.json().items[0].url, cardUrl(inside.id));
+                await t.ctx.s.db.exec(`UPDATE inventory_definitions SET status = 'retired' WHERE id = ANY(ARRAY['${inside.id}', '${outside.id}'])`);
+                r = await callFeed(feed, { limit: 50 });
+                assert.strictEqual(r.status, 200, r.text);
+                assert.deepStrictEqual(r.json().withdrawn.map((x) => x.id).sort(), [inside.id, outside.id].sort(), `${label}: both tracked retirements are withdrawn`);
+                assert.deepStrictEqual(r.json().items.map((x) => x.id), defs.slice(4, 54).reverse().map((x) => x.id), `${label}: top 50 remain`);
+
+                // Both are live again. The 100-item reader serves the outside row in its page but must not consume the
+                // restoration receipt that Network's 50-item poll needs. The inside row is served and cleared.
+                await t.ctx.s.db.exec(`UPDATE inventory_definitions SET status = 'published' WHERE id = ANY(ARRAY['${inside.id}', '${outside.id}'])`);
+                r = await callFeed(feed, { limit: 100 });
+                assert.strictEqual(r.status, 200, r.text);
+                assert.strictEqual(r.json().items.length, 55);
+                assert.strictEqual(r.json().items[0].id, inside.id, `${label}: inside restored row is served by wide reader`);
+                assert.strictEqual(r.json().items[54].id, outside.id, `${label}: outside restored row is served in wide page`);
+                assert.deepStrictEqual(r.json().restored, [], `${label}: wide reader already lists both`);
+                const outsideReceipt = await t.ctx.s.db.maybe('SELECT withdrawn FROM inventory_feed_publications WHERE source_id = $1', [outside.id]);
+                const insideReceipt = await t.ctx.s.db.maybe('SELECT withdrawn FROM inventory_feed_publications WHERE source_id = $1', [inside.id]);
+                assert.strictEqual(outsideReceipt.withdrawn, true, `${label}: wide reader keeps the outside restoration receipt`);
+                assert.strictEqual(insideReceipt.withdrawn, false, `${label}: wide reader clears the inside row inside Network's first 50`);
+
+                // Network's 50-item poll gets the inside row in items and the outside row in restored at its original clock.
+                r = await callFeed(feed, { limit: 50 });
+                assert.strictEqual(r.status, 200, r.text);
+                let body = r.json();
+                assert.deepStrictEqual(body.items.map((x) => x.id), defs.slice(5).reverse().map((x) => x.id), `${label}: Network page reflects the restored inside row`);
+                assert.strictEqual(body.items[0].id, inside.id, `${label}: inside restoration appears in Network items`);
+                assert.deepStrictEqual(body.restored.map((x) => x.id), [outside.id], `${label}: outside restoration reaches Network's 50 poll`);
+                assert.strictEqual(body.restored[0].at, outside.published_at, `${label}: restored outside row keeps its original timestamp`);
+                assert.strictEqual(body.restored[0].url, cardUrl(outside.id), `${label}: restored link uses the configured canonical base`);
+                const tag = r.headers.etag;
+                const cached = await callFeed(feed, { limit: 50, inm: tag });
+                assert.strictEqual(cached.status, 304, `${label}: the durable restoration response is stable behind 304`);
+                r = await callFeed(feed, { limit: 50 });
+                body = r.json();
+                assert.deepStrictEqual(body.restored.map((x) => x.id), [outside.id], `${label}: another 50 reader without the ETag still receives the restoration`);
+                r = await callFeed(feed, { limit: 1 });
+                assert.strictEqual(r.status, 200, r.text);
+                assert.deepStrictEqual(r.json().restored.map((x) => x.id), [outside.id], `${label}: a narrower reader also sees the outside restoration`);
+            }
         });
 
         await check('a database failure answers 503 feed.unavailable, uncached and CORS-readable', async () => {

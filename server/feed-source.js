@@ -36,13 +36,17 @@ const SELECT = `SELECT d.id, d.name, d.description, d.rarity, d.published_at, k.
     WHERE d.status = 'published' AND d.published_at IS NOT NULL AND d.published_at <> ''
     ORDER BY d.published_at DESC, d.id DESC LIMIT $1`;
 const TRACKED_SELECT = `SELECT source_id, withdrawn FROM inventory_feed_publications ORDER BY source_id ASC`;
-const TRACKED_ROWS = `SELECT d.id, d.name, d.description, d.rarity, d.published_at, k.name AS kind_name
+// One authoritative read of every candidate id (this page's snapshot plus tracked rows) decides eligibility
+// for new, tracked and restored definitions together before anything is emitted or recorded.
+const ELIGIBLE_ROWS = `SELECT d.id, d.name, d.description, d.rarity, d.published_at, k.name AS kind_name
     FROM inventory_definitions d JOIN inventory_kinds k ON k.id = d.kind
     WHERE d.id = ANY($1::text[]) AND d.status = 'published' AND d.published_at IS NOT NULL AND d.published_at <> ''`;
 const MARK_WITHDRAWN_SQL = `UPDATE inventory_feed_publications SET withdrawn = true
     WHERE source_id = ANY($1::text[]) AND withdrawn = false`;
 const INSERT_PUBLICATIONS_SQL = `INSERT INTO inventory_feed_publications (source_id)
     SELECT * FROM unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`;
+// Only Network's first 50 items clear a restoration receipt: a wider reader must not consume a restoration that
+// sits below that page before Network's 50-item poll can see it.
 const CLEAR_WITHDRAWN_SQL = `UPDATE inventory_feed_publications SET withdrawn = false
     WHERE source_id = ANY($1::text[]) AND withdrawn = true`;
 
@@ -125,20 +129,28 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
                 if (entry) found.push(entry);
             }
             sortEntries(found);
-            const page = found.slice(0, n);
-            const pageById = new Map(page.map((entry) => [entry.item.id, entry]));
+            const snapshotIds = found.map((entry) => entry.item.id);
 
             const tracked = await db.many(TRACKED_SELECT);
             const trackedIds = (Array.isArray(tracked) ? tracked : [])
                 .map((tr) => String(tr && tr.source_id))
                 .filter((id) => DEF_RE.test(id));
-            let trackedRows = [];
-            if (trackedIds.length) trackedRows = await db.many(TRACKED_ROWS, [trackedIds]);
-            const eligibleById = new Map(pageById);
-            for (const row of Array.isArray(trackedRows) ? trackedRows : []) {
+
+            // Re-read every candidate id (new items from the page snapshot and all tracked rows) in one
+            // authoritative statement. A page-snapshot row that became private/retired is not kept by the
+            // earlier snapshot, while eligible tied and aged history is still ordered consistently.
+            const candidateIds = [...new Set([...snapshotIds, ...trackedIds])];
+            let eligibleRows = [];
+            if (candidateIds.length) eligibleRows = await db.many(ELIGIBLE_ROWS, [candidateIds]);
+            const eligible = [];
+            for (const row of Array.isArray(eligibleRows) ? eligibleRows : []) {
                 const entry = feedItemOf(row, { url });
-                if (entry && !eligibleById.has(entry.item.id)) eligibleById.set(entry.item.id, entry);
+                if (entry) eligible.push(entry);
             }
+            sortEntries(eligible);
+            const eligibleById = new Map(eligible.map((entry) => [entry.item.id, entry]));
+            const page = eligible.slice(0, n);
+            const itemIds = new Set(page.map((entry) => entry.item.id));
 
             const withdrawn = [];
             const restored = [];
@@ -147,7 +159,7 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
                 if (!DEF_RE.test(id)) continue;
                 if (!eligibleById.has(id)) {
                     withdrawn.push({ id, type: TYPE });
-                } else if (!pageById.has(id) && tr.withdrawn === true) {
+                } else if (!itemIds.has(id) && tr.withdrawn === true) {
                     // A previously withdrawn row is public again outside this page: reconcile it at its original clock.
                     restored.push(eligibleById.get(id).item);
                 }
@@ -181,7 +193,8 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
             if (items.length) {
                 const ids = items.map((it) => it.id);
                 await db.exec(INSERT_PUBLICATIONS_SQL, [ids]);
-                await db.exec(CLEAR_WITHDRAWN_SQL, [ids]);
+                const canonical = ids.slice(0, DEFAULT_LIMIT);
+                await db.exec(CLEAR_WITHDRAWN_SQL, [canonical]);
             }
             return { items, withdrawn, restored: restoredItems };
         });
