@@ -25,6 +25,8 @@ function load(env = process.env) {
         isProduction,
         baseUrl,
         redirectLegacyPages: env.INVENTORY_REDIRECT_LEGACY === 'true',
+        // A restore drill (INVENTORY_DRILL=1): request analytics stays off.
+        drill: ['1', 'true', 'on', 'yes'].includes(String(env.INVENTORY_DRILL || '').trim().toLowerCase()),
         // IndexNow (openvibe-shared/indexnow): with a key, each page Search gains, changes or loses is sent to search
         // engines in one batch (openvibe-publishing/search-feed), and the key is served at /<key>.txt. Unset: off.
         indexnow: { key: String(env.INDEXNOW_KEY || '').trim() },

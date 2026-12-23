@@ -22,7 +22,7 @@ const contracts = require('openvibe-contracts');
 const cache = require('openvibe-shared/cache-policy');
 
 const configLib = require('./config');
-const { createAnalyticsCollector } = require('./analytics');
+const analytics = require('openvibe-sdk/analytics');
 const { urls, legacyPage } = require('./urls');
 const { openStore } = require('./db');
 const { createKeyStore } = require('./auth/keys');
@@ -120,6 +120,14 @@ async function createApp(opts = {}) {
             ? redirect(url.path(status)) : redirect(status, url.path(target));
         next();
     });
+    // Request analytics (openvibe-sdk analytics.forService), before every route: null and nothing mounted without
+    // ANALYTICS_INGEST_URL or in a drill; null with one log line without the credentials or ANALYTICS_VISITOR_KEY.
+    ctx.traffic = analytics.forService({
+        service: 'OpenVibe.Inventory', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, mounts: ['/auth', '/api/v1'],
+        drill: config.drill, log, fetch: fetchImpl,
+    });
+    if (ctx.traffic) app.use(ctx.traffic);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
@@ -179,10 +187,6 @@ async function createApp(opts = {}) {
         crossOriginResourcePolicy: { policy: 'same-site' },
         referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }));
-    // Server request analytics (plan-analytics-1219 P1): env-gated (ANALYTICS_INGEST_URL + 32-byte
-    // ANALYTICS_VISITOR_KEY); unset or half-configured → null and nothing is mounted.
-    ctx.analytics = createAnalyticsCollector({ config, fetchImpl, log });
-    if (ctx.analytics) app.use(ctx.analytics);
     app.use(cookieParser());
     app.use(require('./auth/scoped-session').scopedSession(config));
 

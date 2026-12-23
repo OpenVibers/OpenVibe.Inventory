@@ -11,13 +11,13 @@ const { startSubscriptions, TOPICS: ACCOUNT_TOPICS } = require('openvibe-sdk/acc
 
 /**
  * The process stop (openvibe-sdk/service): the HTTP drain runs, then the timers clear, the Events subscriptions and the
- * outbox relay stop, the JWKS refresher stops and the store closes. Exported so a test can inject `exit` and
+ * outbox relay stop, the JWKS refresher stops, the store closes and request analytics flushes last. Exported so a test can inject `exit` and
  * `signals: false`. `extra` is what start() adds (the subscriptions).
  */
 function createLifecycle({ server, ctx, exit, signals, timers = [], extra = [] }) {
     return gracefulStop({
         name: 'OpenVibe.Inventory', server, deadlineExitCode: 0, exit, signals, deadlineMs: 10_000,
-        close: [() => { for (const t of timers) clearInterval(t); }, ...extra, () => ctx.searchIndex.stop(), () => ctx.outbox.stop(), () => ctx.keys.client.stop(), async () => { clearInterval(ctx.telemetryTick); if (ctx.retention) await ctx.retention.stop(); if (ctx.telemetry) await ctx.telemetry.stop(); }, () => (ctx.analytics ? ctx.analytics.stop() : undefined), () => ctx.s.close()],
+        close: [() => { for (const t of timers) clearInterval(t); }, ...extra, () => ctx.searchIndex.stop(), () => ctx.outbox.stop(), () => ctx.keys.client.stop(), async () => { clearInterval(ctx.telemetryTick); if (ctx.retention) await ctx.retention.stop(); if (ctx.telemetry) await ctx.telemetry.stop(); }, () => ctx.s.close(), () => ctx.traffic?.stop()],
     });
 }
 
