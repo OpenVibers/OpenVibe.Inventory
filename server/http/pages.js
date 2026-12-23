@@ -20,6 +20,7 @@ const express = require('express');
 const { urls } = require('../urls');
 const { asyncRouter } = require('./router');
 const { createDiscoveryRoutes, homeJsonLd } = require('./discovery');
+const { UPDATES_DESCRIPTION } = require('../home-summary');
 const { sameOrigin } = require('./principal');
 const { html, raw } = require('../render/html');
 const { send } = require('../render/layout');
@@ -312,7 +313,7 @@ ${more ? html`<div id="inventory-next" data-endpoint="${url(`/api/v1/people/${su
     // ── The update log ───────────────────────────────────────
     const updatesPage = () => ({
         agent: true, index: true, cache: PUBLIC_CACHE,
-        title: `What shipped on ${SITE_NAME}`,
+        title: `What shipped on ${SITE_NAME}`, description: UPDATES_DESCRIPTION,
         body: raw(urls(config).html(frame.updatesBody({ service: 'inventory', siteName: SITE_NAME })) + `<script src="${url(ovServe.url('shipped.js'))}" defer></script>`),
     });
     r.get('/updates', (req, res) => page(req, res, updatesPage()));
