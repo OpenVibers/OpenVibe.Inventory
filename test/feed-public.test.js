@@ -417,6 +417,82 @@ function callFeed(feed, { limit = 50, inm = null } = {}) {
             }
         });
 
+        await check('an edit below the page is resent in restored until withdrawn, in both reader orders', async () => {
+            const db = t.ctx.s.db;
+            const feed = createInventoryFeed({ config: { baseUrl: 'https://openvibe.my/inventory' }, db, log: { warn() {} } });
+            const at = (n) => new Date(Date.parse('2026-11-01T00:00:00.000Z') + n * 3600000).toISOString();
+            const rename = (defId, name) => db.exec('UPDATE inventory_definitions SET name = $2 WHERE id = $1', [defId, name]);
+            const restoredOf = (r) => r.json().restored.map((x) => [x.id, x.title, x.text, x.at]);
+            for (const wideFirst of [false, true]) {
+                const what = wideFirst ? '100 reader first' : '50 reader first';
+                await db.exec('DELETE FROM inventory_feed_publications');
+                await db.exec('DELETE FROM inventory_definitions');
+                for (let n = 1; n <= 50; n++) await addDefinition(t, { id: id(n), kind: 'live.hat', name: `Item ${n}`, description: `Words ${n}.`, published_at: at(n) });
+                assert.strictEqual((await callFeed(feed, { limit: wideFirst ? 100 : 50 })).json().items.length, 50, what);
+                for (let n = 51; n <= 55; n++) await addDefinition(t, { id: id(n), kind: 'live.hat', name: `Item ${n}`, published_at: at(n) });
+                let r = await callFeed(feed);
+                assert.deepStrictEqual(r.json().restored, [], `${what}: unchanged history below the page is not resent`);
+                let tag = r.headers.etag;
+
+                // Rename the oldest (rank 55) and change the words of rank 54: both are below Network's page.
+                await rename(id(1), 'Item 1 renamed');
+                await db.exec('UPDATE inventory_definitions SET description = $2 WHERE id = $1', [id(2), 'New words.']);
+                if (wideFirst) assert.strictEqual((await callFeed(feed, { limit: 100 })).json().items[54].title, 'Item 1 renamed', what);
+                r = await callFeed(feed, { inm: tag });
+                assert.strictEqual(r.status, 200, `${what}: an edit below the page is not hidden behind 304`);
+                assert.deepStrictEqual(restoredOf(r), [
+                    [id(2), 'Item 2', 'Common Hat: New words.', at(2)],
+                    [id(1), 'Item 1 renamed', 'Common Hat: Words 1.', at(1)],
+                ], `${what}: edited rows below the page arrive with the new words at their first clock`);
+                assert.strictEqual(r.json().items.length, 50, what);
+                tag = r.headers.etag;
+                assert.strictEqual((await callFeed(feed, { inm: tag })).status, 304, `${what}: unchanged after the edit`);
+
+                // No read acknowledges it: a wider read, a repeat read and putting the old name back still resend it.
+                await callFeed(feed, { limit: 100 });
+                assert.deepStrictEqual(restoredOf(await callFeed(feed)).map((x) => x[0]), [id(2), id(1)], `${what}: a read does not consume the edit`);
+                await rename(id(1), 'Item 1');
+                r = await callFeed(feed, { inm: tag });
+                assert.strictEqual(r.status, 200, what);
+                assert.deepStrictEqual(restoredOf(r)[1], [id(1), 'Item 1', 'Common Hat: Words 1.', at(1)], `${what}: an edit put back reaches Network too`);
+
+                // An edit made on the page is resent once the row falls below it.
+                await rename(id(10), 'Item 10 renamed');
+                assert.strictEqual((await callFeed(feed)).json().items.find((x) => x.id === id(10)).title, 'Item 10 renamed', what);
+                for (let n = 56; n <= 60; n++) await addDefinition(t, { id: id(n), kind: 'live.hat', name: `Item ${n}`, published_at: at(n) });
+                r = await callFeed(feed);
+                assert.ok(!r.json().items.some((x) => x.id === id(10)), what);
+                assert.deepStrictEqual(restoredOf(r).map((x) => [x[0], x[1]]), [[id(10), 'Item 10 renamed'], [id(2), 'Item 2'], [id(1), 'Item 1']],
+                    `${what}: an edit from the page follows the row below it; unedited rows 3 to 9 stay out`);
+
+                // Retiring an edited row withdraws it instead.
+                await db.exec("UPDATE inventory_definitions SET status = 'retired' WHERE id = $1", [id(2)]);
+                r = await callFeed(feed);
+                assert.deepStrictEqual(r.json().withdrawn, [{ id: id(2), type: 'item' }], what);
+                assert.deepStrictEqual(restoredOf(r).map((x) => x[0]), [id(10), id(1)], `${what}: withdrawal wins over the edit`);
+            }
+
+            // A row tracked before the hash existed has unknown words on Network, so it is resent below the page.
+            await db.exec('UPDATE inventory_feed_publications SET served_words = NULL WHERE source_id = $1', [id(3)]);
+            assert.deepStrictEqual(restoredOf(await callFeed(feed)).map((x) => x[0]), [id(10), id(3), id(1)], 'a row from before the hash is resent');
+
+            // A write that fails rolls back: the 503 marks nothing, and the unconditional retry still carries the edit.
+            await rename(id(4), 'Item 4 renamed');
+            const exec = db.exec;
+            db.exec = async function (sql, params) {
+                if (typeof sql === 'string' && sql.includes('INSERT INTO inventory_feed_publications')) throw new Error('write failed for test');
+                return exec.call(this, sql, params);
+            };
+            try {
+                assert.strictEqual((await callFeed(feed)).status, 503);
+            } finally {
+                db.exec = exec;
+            }
+            const kept = await db.maybe('SELECT served_words FROM inventory_feed_publications WHERE source_id = $1', [id(4)]);
+            assert.ok(kept.served_words, 'the failed read rolled back its mark');
+            assert.deepStrictEqual(restoredOf(await callFeed(feed)).map((x) => x[0]), [id(10), id(4), id(3), id(1)], 'the retry resends the edit');
+        });
+
         await check('a database failure answers 503 feed.unavailable, uncached and CORS-readable', async () => {
             const original = t.ctx.s.db.many;
             t.ctx.s.db.many = async () => { throw new Error('database unavailable for test'); };

@@ -4,6 +4,10 @@ What changed in OpenVibe.Inventory, newest first. Each site also publishes its p
 
 ## Unreleased
 
+- The public feed (`/api/v1/feed/public`) resends an item below the page in `restored` once its name or description
+  changes, so OpenVibe.Network's card gets the new words. Only a hash of the first-served words is kept
+  (`migrations/0012_feed_served_words.sql`); rows tracked before it are resent below the page too.
+
 - Workshop images reach OpenVibe.Media with Inventory's Network service token (audience `openvibe.media`, grant
   `media.object.upload` on namespace `inventory`). `INVENTORY_MEDIA_APP_KEY` is gone (compatibility register C-71).
 

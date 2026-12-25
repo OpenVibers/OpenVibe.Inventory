@@ -15,6 +15,12 @@
  * public again outside the page is returned in `restored` at its original publication timestamp. A read is not
  * an acknowledgement: Network can lose the response or roll back its write. Keep withdrawal history even when the
  * item fits this page, so a later page can still reconcile it. Withdrawal wins before serialization and the ETag.
+ *
+ * Edits below the page: each tracked row keeps a hash of the words (title and text) it was first served with. Once a
+ * definition's words differ from that hash, the hash is cleared for good, and a row without one (edited, or tracked
+ * before the hash existed) is resent in `restored` whenever it is below the page, at its original publication time.
+ * Clearing is permanent because no read acknowledges anything: a lost response, a wider reader or an edit put back
+ * must not leave Network's card with old words.
  */
 const crypto = require('crypto');
 const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
@@ -36,7 +42,7 @@ const SELECT = `SELECT d.id, d.name, d.description, d.rarity, d.published_at, k.
     FROM inventory_definitions d JOIN inventory_kinds k ON k.id = d.kind
     WHERE d.status = 'published' AND d.published_at IS NOT NULL AND d.published_at <> ''
     ORDER BY d.published_at DESC, d.id DESC LIMIT $1`;
-const TRACKED_SELECT = `SELECT source_id, withdrawn FROM inventory_feed_publications ORDER BY source_id ASC`;
+const TRACKED_SELECT = `SELECT source_id, withdrawn, served_words FROM inventory_feed_publications ORDER BY source_id ASC`;
 // One authoritative read of every candidate id (this page's snapshot plus tracked rows) decides eligibility
 // for new, tracked and restored definitions together before anything is emitted or recorded.
 const ELIGIBLE_ROWS = `SELECT d.id, d.name, d.description, d.rarity, d.published_at, k.name AS kind_name
@@ -44,8 +50,10 @@ const ELIGIBLE_ROWS = `SELECT d.id, d.name, d.description, d.rarity, d.published
     WHERE d.id = ANY($1::text[]) AND d.status = 'published' AND d.published_at IS NOT NULL AND d.published_at <> ''`;
 const MARK_WITHDRAWN_SQL = `UPDATE inventory_feed_publications SET withdrawn = true
     WHERE source_id = ANY($1::text[]) AND withdrawn = false`;
-const INSERT_PUBLICATIONS_SQL = `INSERT INTO inventory_feed_publications (source_id)
-    SELECT * FROM unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`;
+const INSERT_PUBLICATIONS_SQL = `INSERT INTO inventory_feed_publications (source_id, served_words)
+    SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT (source_id) DO NOTHING`;
+const MARK_EDITED_SQL = `UPDATE inventory_feed_publications SET served_words = NULL
+    WHERE source_id = ANY($1::text[]) AND served_words IS NOT NULL`;
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/g;
 
@@ -80,6 +88,11 @@ function feedItemOf(row, { url }) {
         },
         at,
     };
+}
+
+/** A one-way hash of a card's public words: an edit to the name, description, rarity or kind changes it. */
+function wordsOf(item) {
+    return crypto.createHash('sha256').update(JSON.stringify([item.title, item.text])).digest('base64url').slice(0, 32);
 }
 
 function clampLimit(value) {
@@ -151,14 +164,21 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
 
             const withdrawn = [];
             const restored = [];
+            const edited = [];
             for (const tr of Array.isArray(tracked) ? tracked : []) {
                 const id = String(tr && tr.source_id);
                 if (!DEF_RE.test(id)) continue;
                 if (!eligibleById.has(id)) {
                     withdrawn.push({ id, type: TYPE });
-                } else if (!itemIds.has(id) && tr.withdrawn === true) {
+                    continue;
+                }
+                const item = eligibleById.get(id).item;
+                const known = typeof tr.served_words === 'string' && tr.served_words !== '';
+                const changed = !known || tr.served_words !== wordsOf(item);
+                if (known && changed) edited.push(id);
+                if (!itemIds.has(id) && (tr.withdrawn === true || changed)) {
                     // The item is not in this response's page; replay it at its first publication clock.
-                    restored.push(eligibleById.get(id).item);
+                    restored.push(item);
                 }
             }
             withdrawn.sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
@@ -187,8 +207,11 @@ function createInventoryFeed({ config, db, log = console, now = () => Date.now()
             if (withdrawn.length) {
                 await db.exec(MARK_WITHDRAWN_SQL, [withdrawn.map((w) => w.id)]);
             }
+            if (edited.length) {
+                await db.exec(MARK_EDITED_SQL, [edited]);
+            }
             if (items.length) {
-                await db.exec(INSERT_PUBLICATIONS_SQL, [items.map((it) => it.id)]);
+                await db.exec(INSERT_PUBLICATIONS_SQL, [items.map((it) => it.id), items.map(wordsOf)]);
             }
             return { items, withdrawn, restored: restoredItems };
         });
