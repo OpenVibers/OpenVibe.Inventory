@@ -127,6 +127,7 @@ function renderPage(o) {
         head: `<meta name="referrer" content="${o.noReferrer ? 'no-referrer' : 'strict-origin-when-cross-origin'}">
 ${sharedHtml(appIcon.headTags({ site: 'inventory' }))}
 <link rel="stylesheet" href="${url(asset('css/app.css'))}">
+${render((o.sheets || []).map((rel) => html`<link rel="stylesheet" href="${url(asset(rel))}">`))}
 ${(o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(url(ovServe.url(name)))}">`).join('\n')}
 ${o.uploadKit ? `<script src="${esc(url(ovServe.url('ov-upload.js')))}" defer></script>` : ''}
 ${render(scripts)}
