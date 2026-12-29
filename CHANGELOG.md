@@ -4,6 +4,13 @@ What changed in OpenVibe.Inventory, newest first. Each site also publishes its p
 
 ## Unreleased
 
+- Every voice our own server speaks is free for everybody (38 of them: Gary, Brenda, ChadBot, DemonLord, Zorp …), and
+  the Voice part of `/me` is a picker: what you wear now with Hear it, a search, Free for everybody, Yours and To get
+  (greyed, with how each one comes). A tile plays its sample from OpenVibe.Chat and wears in place, without a reload;
+  without JavaScript the forms come back to the part pressed, for every kind. Voices carry Chat's names (UwUBot,
+  ComradeBot). `PUT /api/v1/me/equipped` takes `definition_id` (or the alias) beside `instance_id`
+  (`migrations/0013_free_definitions.sql`: `free`, the origin free, one free instance each).
+
 - The public feed (`/api/v1/feed/public`) resends an item below the page in `restored` once its name or description
   changes, so OpenVibe.Network's card gets the new words. Only a hash of the first-served words is kept
   (`migrations/0012_feed_served_words.sql`); rows tracked before it are resent below the page too.

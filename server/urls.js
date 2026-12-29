@@ -6,7 +6,7 @@ function urls(config) {
     const prefix = base.pathname.replace(/\/+$/, '');
     function path(value = '/') {
         if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return value;
-        if (prefix && (value === `${prefix}.md` || value === prefix || value.startsWith(`${prefix}/`) || value.startsWith(`${prefix}?`))) return value;
+        if (prefix && (value === `${prefix}.md` || value === prefix || value.startsWith(`${prefix}/`) || value.startsWith(`${prefix}?`) || value.startsWith(`${prefix}#`))) return value;
         if (!prefix) return value;
         const match = /^([^?#]*)(.*)$/.exec(value);
         let route = match[1];
