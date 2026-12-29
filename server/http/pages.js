@@ -334,6 +334,7 @@ ${(d.grantors || []).includes('service:games') && d.status === 'published' ? htm
         page(req, res, {
             title: 'Your inventory',
             scripts: picker ? ['js/voice-picker.js'] : [],
+            sheets: picker ? ['css/voices.css'] : [],
             body: html`<h1>Your inventory</h1>
 <p class="lede">${total ? `${plural(total, 'item', 'items')}. What you wear shows in chat, on stream overlays and on your profile, on every OpenVibe site.` : 'Nothing yet. Items arrive as you take part across OpenVibe: streams, quests, games and events.'}</p>
 ${at && onPage.has(at) ? '' : notice}
