@@ -49,6 +49,8 @@
         return li;
     }
     function append(h) {
+        // A kind with its own picker on the page (the voices) already lists every item of it.
+        if (document.querySelector(`[data-picker="${CSS.escape(h.definition.kind)}"]`)) return;
         const key = h.definition.kind.replace(/\W/g, '-');
         let section = own ? document.getElementById(`k-${key}`) : [...root.children].find((s) => s.dataset.kind === h.definition.kind);
         if (!section) {

@@ -25,6 +25,14 @@ const PERSON_RE = /^user:usr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const GRANTOR_RE = /^(service:[a-z][a-z0-9-]*|app:app_[0-9A-HJKMNP-TV-Z]{26})$/;
 const INST_RE = /^inv_[0-9A-HJKMNP-TV-Z]{26}$/;
 const RARITY = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
+// Items free for everybody (migration 0013): the contracts pinned today may not know `free` on a definition or the
+// origin free (OpenVibe.Contracts #649). Until they do, the API leaves `free` out of a definition and says granted for a
+// free instance; the database, the ledger and the pages say free from the start. The pin bump turns this on by itself.
+const CONTRACTS_KNOW_FREE = (() => {
+    try { return (require('openvibe-contracts').schema('inventory.instance@1').properties.origin.enum || []).includes('free'); } catch { return false; }
+})();
+const shownOrigin = (origin) => (origin === 'free' && !CONTRACTS_KNOW_FREE ? 'granted' : origin);
+const ALIAS_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 
 class InventoryError extends Error {
     constructor(status, code, detail) { super(detail || code); this.status = status; this.code = code; this.detail = detail; }
@@ -52,11 +60,13 @@ function definitionRow(r, aliases = []) {
     if (Array.isArray(r.grantors) && r.grantors.length) out.grantors = r.grantors;
     if (r.published_at) out.published_at = r.published_at;
     if (r.credit_subject || r.credit_name) out.credit = { ...(r.credit_subject ? { subject: r.credit_subject } : {}), ...(r.credit_name ? { name: r.credit_name } : {}) };
+    // Read by the pages always; in the JSON only once the pinned contracts know it (CONTRACTS_KNOW_FREE).
+    if (r.free) Object.defineProperty(out, 'free', { value: true, enumerable: CONTRACTS_KNOW_FREE });
     return out;
 }
 
 function instanceRow(r) {
-    const out = { id: r.id, definition_id: r.definition_id, owner: r.owner_subject, origin: r.origin, state: r.state, acquired_at: r.acquired_at };
+    const out = { id: r.id, definition_id: r.definition_id, owner: r.owner_subject, origin: shownOrigin(r.origin), state: r.state, acquired_at: r.acquired_at };
     // A leased item (migration 0010) says when it ends; a forever item says nothing.
     if (r.expires_at) out.expires_at = r.expires_at;
     if (r.attributes && Object.keys(r.attributes).length) out.attributes = r.attributes;
@@ -413,13 +423,29 @@ function createInventory({ s, outbox, log = console }) {
         return [...by.values()].map((e) => ({ ...e, updated_at: e.updated_at || fallback }));
     }
 
-    /** Equip an owned instance in a slot of its kind, or clear the slot (instance_id null). → inventory.equipped@1. */
+    /**
+     * Equip an owned instance in a slot of its kind, or clear the slot (instance_id null). → inventory.equip-request@1 →
+     * inventory.equipped@1. Instead of instance_id, definition_id (an itd_ id, or the item's alias under its kind's
+     * issuer: Chat's voice id) names the item: the person's own instance of it is worn, or, for an item free for
+     * everybody they do not have yet, one becomes theirs (origin free, at most one each) and is worn in the same step.
+     */
     async function equip(subject, actor, b) {
         if (!SUBJECT_RE.test(String(subject || ''))) fail(403, 'inventory.no_subject', 'equipping is for a person');
         if (!b || typeof b !== 'object') fail(400, 'request.bad_body', 'send inventory.equip-request@1');
+        const byDefinition = b.definition_id !== undefined;
+        if (byDefinition === (b.instance_id !== undefined)) fail(422, 'request.bad_body', 'send exactly one of instance_id and definition_id');
+        if (byDefinition && !(typeof b.definition_id === 'string' && (DEF_RE.test(b.definition_id) || ALIAS_RE.test(b.definition_id)))) fail(422, 'inventory.bad_definition', 'definition_id is an itd_ id or the item\'s alias');
         const kind = await getKind(b.kind);
         if (!kind) fail(422, 'inventory.unknown_kind', `no kind ${b.kind}`);
         if (!kind.slots.includes(b.slot)) fail(422, 'inventory.bad_slot', `${kind.id} has the slots ${kind.slots.join(', ') || '(none: not equippable)'}`);
+        let defId = null;
+        if (byDefinition) {
+            const def = DEF_RE.test(b.definition_id) ? await db.maybe('SELECT id, kind FROM inventory_definitions WHERE id = $1', [b.definition_id])
+                : await db.maybe('SELECT d.id, d.kind FROM inventory_definition_aliases a JOIN inventory_definitions d ON d.id = a.definition_id WHERE a.issuer = $1 AND a.alias = $2', [kind.issuer, b.definition_id]);
+            if (!def) fail(404, 'inventory.definition_not_found', 'no such item');
+            if (def.kind !== kind.id) fail(422, 'inventory.wrong_kind', `that item is a ${def.kind}, not a ${kind.id}`);
+            defId = def.id;
+        }
         await s.tx(async () => {
             if (b.instance_id === null) {
                 const cur = await db.maybe('DELETE FROM inventory_equipped WHERE owner_subject = $1 AND kind = $2 AND slot = $3 RETURNING instance_id', [subject, kind.id, b.slot]);
@@ -429,9 +455,13 @@ function createInventory({ s, outbox, log = console }) {
                 }
                 return;
             }
-            const inst = await db.maybe(`SELECT i.*, d.kind FROM inventory_instances i JOIN inventory_definitions d ON d.id = i.definition_id
-                WHERE i.id = $1 AND i.owner_subject = $2 AND i.state = 'owned' AND (i.expires_at IS NULL OR i.expires_at > $3)`, [String(b.instance_id || ''), subject, s.iso()]);
-            if (!inst) fail(409, 'inventory.not_owned', 'you do not own that item (or it was used up)');
+            const owned = `SELECT i.*, d.kind FROM inventory_instances i JOIN inventory_definitions d ON d.id = i.definition_id
+                WHERE i.owner_subject = $2 AND i.state = 'owned' AND (i.expires_at IS NULL OR i.expires_at > $3)`;
+            let inst = byDefinition
+                ? await db.maybe(`${owned} AND i.definition_id = $1 ORDER BY i.acquired_at, i.id LIMIT 1`, [defId, subject, s.iso()])
+                : await db.maybe(`${owned} AND i.id = $1`, [String(b.instance_id || ''), subject, s.iso()]);
+            if (!inst && byDefinition) inst = await takeFree(subject, actor, defId);
+            if (!inst) fail(409, 'inventory.not_owned', byDefinition ? 'you do not have that item: it is earned or given, not free' : 'you do not own that item (or it was used up)');
             if (inst.kind !== kind.id) fail(422, 'inventory.wrong_kind', `that item is a ${inst.kind}, not a ${kind.id}`);
             const now = s.iso();
             await db.exec(`INSERT INTO inventory_equipped (owner_subject, kind, slot, instance_id, updated_at) VALUES ($1, $2, $3, $4, $5)
@@ -440,6 +470,36 @@ function createInventory({ s, outbox, log = console }) {
             await emit('inventory.item.equipped', { subject: { type: 'user', id: subject }, visibility: 'public', actor, payload: { instance_id: inst.id, definition_id: inst.definition_id, kind: kind.id, slot: b.slot, owner: subject } });
         });
         return (await equipped([subject]))[0];
+    }
+
+    /**
+     * Inside equip's transaction: a published item free for everybody becomes the person's, origin free. Two requests at
+     * once make one instance (the partial unique index of migration 0013; the second waits and reads the first's). It
+     * is counted among its owners, and never sold, listed, traded or earned. → the instance with its kind, or null (not free).
+     */
+    async function takeFree(subject, actor, defId) {
+        const def = await db.maybe("SELECT id, kind, issuer FROM inventory_definitions WHERE id = $1 AND free AND status = 'published'", [defId]);
+        if (!def) return null;
+        const id = s.newId('inv');
+        const now = s.iso();
+        const made = await db.maybe(`INSERT INTO inventory_instances (id, definition_id, owner_subject, origin, state, attributes, serial, acquired_at, updated_at)
+            VALUES ($1, $2, $3, 'free', 'owned', '{}', NULL, $4, $4)
+            ON CONFLICT (definition_id, owner_subject) WHERE origin = 'free' AND state = 'owned' DO NOTHING RETURNING id`, [id, def.id, subject, now]);
+        if (made) {
+            // Counted among the owners (the item page's "Owned by"), within a cap if an issuer gave it one.
+            const counted = await db.maybe('UPDATE inventory_definitions SET supply_issued = supply_issued + 1 WHERE id = $1 AND (supply_cap IS NULL OR supply_issued < supply_cap) RETURNING id', [def.id]);
+            if (!counted) fail(409, 'inventory.supply_exhausted', 'all of this item have been given');
+            await ledger('free', { owner: subject, instance: id, definition: def.id, actor, reason: 'free for everybody' });
+            await emit('inventory.item.granted', { subject: { type: 'user', id: subject }, visibility: 'subject', actor,
+                payload: { instance_id: id, definition_id: def.id, kind: def.kind, owner: subject, origin: shownOrigin('free'), issuer: def.issuer } });
+        }
+        const inst = await db.maybe("SELECT * FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND origin = 'free' AND state = 'owned'", [def.id, subject]);
+        return inst ? { ...inst, kind: def.kind } : null;
+    }
+
+    /** Mark a definition free for everybody, or not (the seed: server/data/live-voices.json). → whether it changed. */
+    async function setFree(id, free) {
+        return !!(await db.maybe('UPDATE inventory_definitions SET free = $2, updated_at = $3 WHERE id = $1 AND free IS DISTINCT FROM $2 RETURNING id', [id, !!free, s.iso()]));
     }
 
     // ── The Workshop (ADR-054 §6) ─────────────────────────
@@ -506,8 +566,8 @@ function createInventory({ s, outbox, log = console }) {
 
     return {
         listKinds, getKind, upsertKind, listDefinitions, getDefinition, byAlias, createDefinition, updateDefinition,
-        grant, consume, inventory, holdings, equipped, equip, ledger, review, workshopItems, takedown, checkWorkshopQuota, expireLeases,
+        grant, consume, inventory, holdings, equipped, equip, setFree, ledger, review, workshopItems, takedown, checkWorkshopQuota, expireLeases,
     };
 }
 
-module.exports = { createInventory, InventoryError, actorOf, SUBJECT_RE, DEF_RE, INST_RE, RARITY, WORKSHOP };
+module.exports = { createInventory, InventoryError, actorOf, SUBJECT_RE, DEF_RE, INST_RE, RARITY, WORKSHOP, CONTRACTS_KNOW_FREE };

@@ -21,6 +21,7 @@ function createCommerce(ctx, { fetchImpl = globalThis.fetch } = {}) {
             const def = await db.maybe('SELECT * FROM inventory_definitions WHERE id = $1 FOR UPDATE', [id]);
             if (!def || def.issuer !== issuer) fail(403, 'inventory.not_issuer', 'List only items issued by your app');
             if (def.status !== 'published') fail(409, 'inventory.not_published', 'Publish the item before listing it');
+            if (def.free) fail(422, 'inventory.free_item', 'This item is free for everybody: it is never sold');
             const kind = await inv.getKind(def.kind);
             if (kind.stackable) fail(422, 'inventory.store_nonstackable', 'The cosmetic store sells one owned item per person');
             await db.exec(`INSERT INTO inventory_store_listings (definition_id, issuer, prices, status, updated_at)
@@ -42,7 +43,7 @@ function createCommerce(ctx, { fetchImpl = globalThis.fetch } = {}) {
             d.supply_cap, d.supply_issued, k.slots, k.surfaces,
             EXISTS(SELECT 1 FROM inventory_instances i WHERE i.definition_id = d.id AND i.owner_subject = $1 AND i.state = 'owned') AS owned
             FROM inventory_store_listings l JOIN inventory_definitions d ON d.id = l.definition_id
-            JOIN inventory_kinds k ON k.id = d.kind WHERE l.status = 'published' AND d.status = 'published'
+            JOIN inventory_kinds k ON k.id = d.kind WHERE l.status = 'published' AND d.status = 'published' AND NOT d.free
             ORDER BY d.name, d.id LIMIT 200`, [subject]);
         return { items: rows.map((r) => ({ id: r.definition_id, name: r.name, description: r.description || '', issuer: r.issuer,
             prices: r.prices, preview: r.art, kind: r.kind, slots: r.slots, surfaces: r.surfaces, owned: r.owned,
@@ -82,7 +83,7 @@ function createCommerce(ctx, { fetchImpl = globalThis.fetch } = {}) {
             const owned = await db.maybe("SELECT id FROM inventory_instances WHERE definition_id = $1 AND owner_subject = $2 AND state = 'owned' AND expires_at IS NULL", [id, subject]);
             if (owned) fail(409, 'inventory.already_owned', 'You already own this item');
             const listing = await db.maybe("SELECT * FROM inventory_store_listings WHERE definition_id = $1 AND status = 'published'", [id]);
-            if (!listing || d.status !== 'published') fail(404, 'inventory.listing_not_found', 'This item is not for sale');
+            if (!listing || d.status !== 'published' || d.free) fail(404, 'inventory.listing_not_found', 'This item is not for sale');
             const amount = listing.prices[input.currency];
             if (!Number.isSafeInteger(amount) || amount <= 0) fail(422, 'inventory.currency_not_offered', 'This currency is not offered');
             if (d.supply_cap != null && Number(d.supply_issued) >= Number(d.supply_cap)) fail(409, 'inventory.supply_exhausted', 'This item is sold out');

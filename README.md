@@ -78,8 +78,14 @@ and the account subscriptions) and `identity.subject.resolve` (OpenVibe.Network;
 - **Definition** (`itd_…`): one item of a kind, with a name, art (a Media image, a renderer token, an emoji), an honest
   rarity (common, uncommon, rare, epic, legendary), attributes valid against the kind, its issuer and an optional
   supply cap. Rarity, attributes and the cap are fixed once it is published.
-- **Instance** (`inv_…`): one definition owned by one person, with its origin (granted, earned, migrated), its state
-  (owned, consumed, revoked) and, under a cap, a serial number.
+- **Instance** (`inv_…`): one definition owned by one person, with its origin (granted, earned, migrated, free), its
+  state (owned, consumed, revoked) and, under a cap, a serial number.
+- **Free for everybody** (migration 0013): a definition may be marked free. Anyone may wear it without being given it:
+  `PUT /me/equipped` with `definition_id` (or the item's alias) makes one instance theirs (origin free, one each, also
+  with requests at once) and wears it. Taking it off keeps it. A free item is never sold, listed, traded or earned. The
+  voices our own server speaks are free ([server/data/live-voices.json](server/data/live-voices.json), from Chat's
+  catalogue, with Chat's names); the API shows `free` and origin `free` once the pinned contracts know them
+  (OpenVibe.Contracts #649), and says `granted` until then.
 - **Equipped:** one instance per kind and slot.
 - **Ledger:** an append-only row for every movement, with who did it and why.
 
@@ -107,7 +113,7 @@ every other route stays same-site.
 | `GET /equipped?subjects=a,b,…` | `inventory.item.read` (public) | up to 100 equipped sets in one call (chat renders) |
 | `GET /me/items` | `inventory.item.list` | the caller's own items, every state |
 | `GET /me/holdings`, `/me/holdings/count` | `inventory.item.list` | the caller's stacked owned holdings and their count |
-| `PUT /me/equipped` | `inventory.equip.manage` | equip or clear a slot |
+| `PUT /me/equipped` | `inventory.equip.manage` | equip or clear a slot (`instance_id`, or `definition_id`: also takes a free item) |
 | `POST /grants` | `inventory.item.grant` | an issuer grants an instance (idempotent per key; 409 `inventory.supply_exhausted`) |
 | `POST /instances/:id/consume`, `/revoke` | `inventory.item.consume` | an issuer uses up or takes back an instance |
 | `POST /definitions`, `PATCH /definitions/:id` | `inventory.definition.manage` | an issuer's items |
@@ -151,7 +157,9 @@ them.
 ## Pages
 
 `/` (what it is), `/items` (every item by kind), `/items/:id` (one item: where it shows, who gives it, how many exist),
-`/me` (your items; Wear and Take off are plain forms), `/u/:subject` (a person's public inventory) and `/updates`.
+`/me` (your items; Wear and Take off are plain forms that come back to the part pressed; the Voice part is a picker:
+what you wear, a search, Free for everybody, Yours and To get, each voice heard from Chat's
+`/api/tts/voices/:id/sample`), `/u/:subject` (a person's public inventory) and `/updates`.
 Every page works without JavaScript. With `INDEXNOW_KEY`, each item page Search gains or changes is sent to search
 engines (IndexNow, through `openvibe-publishing/search-feed`) and the key is served at `/<key>.txt`.
 

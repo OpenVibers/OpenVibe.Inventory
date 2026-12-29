@@ -1,0 +1,455 @@
+{
+    "_about": "Every voice of OpenVibe.Chat's VOICE_CATALOG (server/chat/tts-engine.js, Chat PR #1236), by its id (the definition's alias): the name Chat gives it, a few words on how it sounds, and whether it is free for everybody. Free: every voice our own server speaks (espeak-ng, and the six voice_* it renders with espeak), because it costs nothing, but the six an achievement earns (how says which way) and the two that are one person's each (personal: never shown to anybody else in the picker; they keep their set's names). Cloud voices stay things to have. The seed sets name and free whenever the file and the database differ.",
+    "voices": {
+        "voice_vegas": {
+            "name": "Vegas Announcer",
+            "sound": "Natural, man, American",
+            "personal": true
+        },
+        "voice_twofat": {
+            "name": "Bass Boss",
+            "sound": "Natural, man, American",
+            "personal": true
+        },
+        "voice_default": {
+            "name": "Default",
+            "sound": "Man",
+            "free": true
+        },
+        "voice_deep": {
+            "name": "Deep",
+            "sound": "Deep, man",
+            "free": true
+        },
+        "voice_chipmunk": {
+            "name": "Chipmunk",
+            "sound": "Squeaky, fast, man",
+            "free": true
+        },
+        "voice_robot": {
+            "name": "Robot",
+            "sound": "Man",
+            "free": true
+        },
+        "voice_whisper": {
+            "name": "Whisper",
+            "sound": "Man",
+            "free": true
+        },
+        "voice_demon": {
+            "name": "Demon",
+            "sound": "Very deep, slow, man",
+            "free": true
+        },
+        "gary": {
+            "name": "Gary",
+            "sound": "Man",
+            "free": true
+        },
+        "brenda": {
+            "name": "Brenda",
+            "sound": "Woman",
+            "free": true
+        },
+        "chadbot": {
+            "name": "ChadBot",
+            "sound": "Deep, man",
+            "free": true
+        },
+        "karen": {
+            "name": "Karen",
+            "sound": "Woman",
+            "free": true
+        },
+        "squeakmaster": {
+            "name": "SqueakMaster",
+            "sound": "Squeaky, fast, woman",
+            "free": true
+        },
+        "bigchungus": {
+            "name": "BigChungus",
+            "sound": "Very deep, slow, man",
+            "free": true
+        },
+        "tweaker": {
+            "name": "Tweaker",
+            "sound": "Very fast, man",
+            "free": true
+        },
+        "grandpa": {
+            "name": "GrandpaJoe",
+            "sound": "Deep, slow, man",
+            "free": true
+        },
+        "crackhead": {
+            "name": "CrackheadCarl",
+            "sound": "High, fast, man",
+            "free": true
+        },
+        "ghostgirl": {
+            "name": "GhostGirl",
+            "sound": "High, whispering",
+            "free": true
+        },
+        "robotoverlord": {
+            "name": "RobotOverlord",
+            "sound": "Very deep, man",
+            "free": true
+        },
+        "sassybitch": {
+            "name": "SassyBitch",
+            "sound": "High, woman",
+            "free": true
+        },
+        "demon": {
+            "name": "DemonLord",
+            "sound": "Very deep, very slow, croaky",
+            "free": true
+        },
+        "helium": {
+            "name": "HeliumHuffer",
+            "sound": "Squeaky, fast, woman",
+            "free": true
+        },
+        "britbong": {
+            "name": "BritBong",
+            "sound": "Man, British",
+            "free": true
+        },
+        "yeehaw": {
+            "name": "YeeHaw",
+            "sound": "Deep, slow, man, American",
+            "free": true
+        },
+        "nyc": {
+            "name": "BrooklynRage",
+            "sound": "Man, New York",
+            "free": true
+        },
+        "french": {
+            "name": "LeBaguette",
+            "sound": "Man, French",
+            "free": true
+        },
+        "chatterbox": {
+            "name": "Chatterbox",
+            "sound": "Fast, man",
+            "how": "Earned with an achievement in chat"
+        },
+        "fisherman": {
+            "name": "OldManSea",
+            "sound": "Deep, slow, man",
+            "how": "Earned with an achievement in chat"
+        },
+        "gc_smooth_operator": {
+            "name": "SmoothOperator",
+            "sound": "Plain, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_silicon_sally": {
+            "name": "SiliconSally",
+            "sound": "Plain, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_brit_butler": {
+            "name": "BritButler",
+            "sound": "Plain, man, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_lady_london": {
+            "name": "LadyLondon",
+            "sound": "Plain, woman, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_mumbai_mike": {
+            "name": "MumbaiMike",
+            "sound": "Plain, man, Indian",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_down_under": {
+            "name": "DownUnder",
+            "sound": "Plain, man, Australian",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_sheila": {
+            "name": "Sheila",
+            "sound": "Plain, woman, Australian",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_studio_f": {
+            "name": "StudioDiva",
+            "sound": "Studio quality, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_studio_m": {
+            "name": "StudioAlpha",
+            "sound": "Studio quality, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_joanna_std": {
+            "name": "PollyJoanna",
+            "sound": "Plain, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_matthew_std": {
+            "name": "PollyMatt",
+            "sound": "Plain, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_amy_std": {
+            "name": "PollyAmy",
+            "sound": "Plain, woman, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_brian_std": {
+            "name": "PollyBrian",
+            "sound": "Plain, man, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_olivia_std": {
+            "name": "PollyOlivia",
+            "sound": "Plain, woman, Australian",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_danielle_long": {
+            "name": "LongDanielle",
+            "sound": "Calm, for long reads, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_gregory_long": {
+            "name": "LongGregory",
+            "sound": "Calm, for long reads, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_gregory_neural": {
+            "name": "NeuralGregory",
+            "sound": "Natural, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_ruth_long": {
+            "name": "LongRuth",
+            "sound": "Calm, for long reads, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_arthur_neural": {
+            "name": "NeuralArthur",
+            "sound": "Natural, man, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "vs_mine_dwarf_lord": {
+            "name": "DwarfLord",
+            "sound": "Very deep, man",
+            "how": "Earned by mastering a skill on OpenVibe.Live"
+        },
+        "neckbeard": {
+            "name": "Neckbeard9000",
+            "sound": "Very deep, man",
+            "free": true
+        },
+        "crybaby": {
+            "name": "CryBaby",
+            "sound": "Squeaky, slow, woman",
+            "free": true
+        },
+        "scotsman": {
+            "name": "McScreamy",
+            "sound": "Man, Scottish",
+            "free": true
+        },
+        "alien": {
+            "name": "Zorp",
+            "sound": "Squeaky, very slow, choppy, man",
+            "free": true
+        },
+        "gigachad": {
+            "name": "GigaChad",
+            "sound": "Very deep, man",
+            "free": true
+        },
+        "uwu": {
+            "name": "UwUBot",
+            "sound": "High, woman",
+            "free": true
+        },
+        "german": {
+            "name": "HansGetZeFlammenwerfer",
+            "sound": "Deep, man, German",
+            "free": true
+        },
+        "russian": {
+            "name": "ComradeBot",
+            "sound": "Deep, man, Russian",
+            "free": true
+        },
+        "japanese": {
+            "name": "SenpaiNotice",
+            "sound": "Man, Japanese",
+            "free": true
+        },
+        "slowmo": {
+            "name": "SlowMoDave",
+            "sound": "Very slow, man",
+            "free": true
+        },
+        "glitch": {
+            "name": "GlitchFiend",
+            "sound": "Choppy, man",
+            "free": true
+        },
+        "void": {
+            "name": "VoidScreamer",
+            "sound": "Very deep, fast, croaky",
+            "free": true
+        },
+        "ascended": {
+            "name": "Ascended",
+            "sound": "Very fast, whispering",
+            "free": true
+        },
+        "omega": {
+            "name": "OMEGA",
+            "sound": "Very deep, very fast, man",
+            "free": true
+        },
+        "warlord": {
+            "name": "WarLord",
+            "sound": "Very deep, slow, man",
+            "how": "Earned with an achievement in chat"
+        },
+        "degenking": {
+            "name": "DegenKing",
+            "sound": "High, man",
+            "how": "Earned with an achievement in chat"
+        },
+        "coinlord": {
+            "name": "CoinLord",
+            "sound": "Man",
+            "how": "Earned with an achievement in chat"
+        },
+        "gc_news_anchor": {
+            "name": "NewsAnchor",
+            "sound": "Plain, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_podcast_girl": {
+            "name": "PodcastGirl",
+            "sound": "Plain, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_wave_daddy": {
+            "name": "WaveDaddy",
+            "sound": "Smooth, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_wave_queen": {
+            "name": "WaveQueen",
+            "sound": "Smooth, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_wave_brit": {
+            "name": "WaveBrit",
+            "sound": "Smooth, man, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_wave_aussie": {
+            "name": "WaveAussie",
+            "sound": "Smooth, man, Australian",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_neural_chad": {
+            "name": "NeuralChad",
+            "sound": "Natural, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_neural_diva": {
+            "name": "NeuralDiva",
+            "sound": "Natural, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_neural_brit_f": {
+            "name": "NeuralLady",
+            "sound": "Natural, woman, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_neural_aussie_f": {
+            "name": "NeuralSheila",
+            "sound": "Natural, woman, Australian",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_journey_sage": {
+            "name": "JourneySage",
+            "sound": "Warm and lively, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_journey_oracle": {
+            "name": "JourneyOracle",
+            "sound": "Warm and lively, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "gc_journey_whisper": {
+            "name": "JourneyWhisper",
+            "sound": "Warm and lively, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_ivy_std": {
+            "name": "PollyIvy",
+            "sound": "Plain, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_joey_std": {
+            "name": "PollyJoey",
+            "sound": "Plain, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_kendra_std": {
+            "name": "PollyKendra",
+            "sound": "Plain, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_joanna_neural": {
+            "name": "NeuralJoanna",
+            "sound": "Natural, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_matthew_neural": {
+            "name": "NeuralMatt",
+            "sound": "Natural, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_ruth_neural": {
+            "name": "NeuralRuth",
+            "sound": "Natural, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_stephen_neural": {
+            "name": "NeuralStephen",
+            "sound": "Natural, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_amy_neural": {
+            "name": "NeuralAmy",
+            "sound": "Natural, woman, British",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_danielle_neural": {
+            "name": "NeuralDanielle",
+            "sound": "Natural, woman, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_kevin_neural": {
+            "name": "NeuralKevin",
+            "sound": "Natural, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_matthew_gen": {
+            "name": "GenMatt",
+            "sound": "Lifelike, man, American",
+            "how": "A cloud voice: given, never free"
+        },
+        "pl_ruth_gen": {
+            "name": "GenRuth",
+            "sound": "Lifelike, woman, American",
+            "how": "A cloud voice: given, never free"
+        }
+    }
+}

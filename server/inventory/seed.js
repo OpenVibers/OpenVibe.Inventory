@@ -11,6 +11,9 @@
  *                                       a Media object drawn in the house item style on openvibe.design, set as the
  *                                       definition's art.media_id whenever the file and the database differ; its emoji
  *                                       and CSS token stay beside it, for whatever cannot show a picture
+ *   server/data/live-voices.json        each voice's name as OpenVibe.Chat's catalogue spells it (UwUBot, ComradeBot) and
+ *                                       whether it is free for everybody (migration 0013), set whenever the file and the
+ *                                       database differ; the aliases stay
  * A boot that changes nothing writes nothing.
  */
 const path = require('path');
@@ -49,7 +52,17 @@ async function seed(inv, { log = console } = {}) {
         drawn++;
     }
     if (drawn) log.log(`[OpenVibe.Inventory] set the drawn art of ${drawn} of Live's items`);
-    return { kinds: kinds.length, definitions: made, grantors: granting, art: drawn };
+    const { voices } = require(path.join(DATA, 'live-voices.json'));
+    let voiced = 0;
+    for (const [alias, v] of Object.entries(voices || {})) {
+        const d = await inv.byAlias(LIVE, alias);
+        if (!d || d.kind !== 'live.voice') continue;
+        let changed = await inv.setFree(d.id, !!v.free);
+        if (v.name && d.name !== v.name) { await inv.updateDefinition(LIVE, d.id, { name: v.name }); changed = true; }
+        if (changed) voiced++;
+    }
+    if (voiced) log.log(`[OpenVibe.Inventory] set the name or free mark of ${voiced} of Live's voices`);
+    return { kinds: kinds.length, definitions: made, grantors: granting, art: drawn, voices: voiced };
 }
 
 module.exports = { seed, LIVE };

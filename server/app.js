@@ -176,6 +176,8 @@ async function createApp(opts = {}) {
                 // The navbar's Messages count asks Chat (openvibe-shared 4.130.0).
                 connectSrc: ["'self'", 'https://billing.openvibe.network', 'https://inventory.openvibe.network', 'https://openvibe.chat', 'https://openvibe.network', 'https://cloudflareinsights.com', 'https://openvibe.events'],
                 frameSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.chat'],
+                // A voice's sample (the voice picker on /me): Chat answers it, or sends it on to its copy in Media.
+                mediaSrc: ["'self'", 'https://openvibe.chat', 'https://openvibe.media'],
                 frameAncestors: ["'none'"],
                 objectSrc: ["'none'"],
                 baseUri: ["'self'"],
